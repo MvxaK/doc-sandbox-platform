@@ -1,0 +1,17 @@
+target/
+*.jar
+*.war
+*.class
+
+.idea/
+*.iml
+*.iws
+*.ipr
+
+*.log
+logs/
+.env
+*.local
+
+.DS_Store
+Thumbs.db

@@ -1,0 +1,145 @@
+services:
+  kafka1:
+    image: apache/kafka:latest
+    container_name: doc_sandbox_kafka
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: EXTERNAL://0.0.0.0:9092,INTERNAL://0.0.0.0:29092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: EXTERNAL://localhost:9092,INTERNAL://kafka1:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: EXTERNAL:PLAINTEXT,INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka1:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_CLUSTER_ID: MkU3OEGDSTssNTJENDM2Qk
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  kafka-init:
+    image: apache/kafka:latest
+    container_name: doc_sandbox_kafka_init
+    depends_on:
+      kafka1:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command: |
+      /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka1:29092 --create --if-not-exists --topic doc.uploaded --partitions 3 --replication-factor 1
+      /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka1:29092 --create --if-not-exists --topic doc.scanned --partitions 3 --replication-factor 1
+      /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka1:29092 --create --if-not-exists --topic doc.dlq --partitions 1 --replication-factor 1
+      echo "Kafka topics created successfully"
+
+  pg-leader:
+    image: postgres:17
+    container_name: doc_sandbox_pg_leader
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: doc_sandbox
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: root
+    command: >
+      postgres
+      -c wal_level=replica
+      -c hot_standby=on
+      -c max_wal_senders=10
+      -c max_replication_slots=10
+      -c hot_standby_feedback=on
+    volumes:
+      - pg_leader_data:/var/lib/postgresql/data
+      - ./postgres-init:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d doc_sandbox"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  pg-replica-1:
+    image: postgres:17
+    container_name: doc_sandbox_pg_replica_1
+    ports:
+      - "5433:5432"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: root
+    depends_on:
+      pg-leader:
+        condition: service_healthy
+    volumes:
+      - pg_replica_1_data:/var/lib/postgresql/data
+    entrypoint: ["/bin/sh", "-c"]
+    command: |
+      if [ ! -s /var/lib/postgresql/data/PG_VERSION ]; then
+        rm -rf /var/lib/postgresql/data/*
+        PGPASSWORD=replicator_pass pg_basebackup -h pg-leader -p 5432 -D /var/lib/postgresql/data -U replicator -Fp -Xs -P -R
+        chown -R postgres:postgres /var/lib/postgresql/data
+        chmod 0700 /var/lib/postgresql/data
+      fi
+      exec docker-entrypoint.sh postgres
+
+  pg-replica-2:
+    image: postgres:17
+    container_name: doc_sandbox_pg_replica_2
+    ports:
+      - "5434:5432"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: root
+    depends_on:
+      pg-leader:
+        condition: service_healthy
+    volumes:
+      - pg_replica_2_data:/var/lib/postgresql/data
+    entrypoint: ["/bin/sh", "-c"]
+    command: |
+      if [ ! -s /var/lib/postgresql/data/PG_VERSION ]; then
+        rm -rf /var/lib/postgresql/data/*
+        PGPASSWORD=replicator_pass pg_basebackup -h pg-leader -p 5432 -D /var/lib/postgresql/data -U replicator -Fp -Xs -P -R
+        chown -R postgres:postgres /var/lib/postgresql/data
+        chmod 0700 /var/lib/postgresql/data
+      fi
+      exec docker-entrypoint.sh postgres
+
+  minio:
+    image: minio/minio:latest
+    container_name: doc_sandbox_minio
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: root
+    command: server /data --console-address ":9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  minio-init:
+    image: minio/mc:latest
+    container_name: doc_sandbox_minio_init
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command: |
+      mc alias set local http://minio:9000 minioadmin root
+      mc mb --ignore-existing local/quarantine
+      mc mb --ignore-existing local/clean
+      echo "MinIO buckets created successfully"
+
+volumes:
+  pg_leader_data:
+  pg_replica_1_data:
+  pg_replica_2_data:
+  minio_data:
