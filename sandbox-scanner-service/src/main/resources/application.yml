@@ -1,0 +1,63 @@
+server:
+  port: ${SCANNER_PORT:8081}
+
+spring:
+  application:
+    name: sandbox-scanner-service
+  config:
+    import:
+      - optional:file:.env[.properties]
+      - optional:file:../.env[.properties]
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS}
+    consumer:
+      group-id: sandbox-scanner-group
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      retries: 3
+
+app:
+  datasource:
+    leader:
+      jdbc-url: ${PG_LEADER_URL}
+      username: ${POSTGRES_USER}
+      password: ${POSTGRES_PASSWORD}
+      driver-class-name: org.postgresql.Driver
+    replica1:
+      jdbc-url: ${PG_REPLICA_1_URL}
+      username: ${POSTGRES_USER}
+      password: ${POSTGRES_PASSWORD}
+      driver-class-name: org.postgresql.Driver
+    replica2:
+      jdbc-url: ${PG_REPLICA_2_URL}
+      username: ${POSTGRES_USER}
+      password: ${POSTGRES_PASSWORD}
+      driver-class-name: org.postgresql.Driver
+  minio:
+    endpoint: ${MINIO_ENDPOINT}
+    access-key: ${MINIO_ROOT_USER}
+    secret-key: ${MINIO_ROOT_PASSWORD}
+    quarantine-bucket: ${MINIO_BUCKET_QUARANTINE}
+  kafka:
+    consumer-group: sandbox-scanner-group
+    topics:
+      uploaded: doc.uploaded
+      scanned: doc.scanned
+      dlq: doc.dlq
+  sandbox:
+    timeout-ms: 3000
+    max-uncompressed-bytes: 52428800
+    max-compression-ratio: 100.0
