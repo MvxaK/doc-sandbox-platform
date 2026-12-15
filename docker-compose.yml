@@ -130,6 +130,23 @@ services:
       timeout: 5s
       retries: 5
 
+  haproxy:
+    image: haproxy:${HAPROXY_VERSION}
+    container_name: doc_sandbox_haproxy
+    ports:
+      - "5000:5000"
+      - "5001:5001"
+      - "8404:8404"
+    volumes:
+      - ./haproxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    depends_on:
+      pg-leader:
+        condition: service_healthy
+      pg-replica-1:
+        condition: service_started
+      pg-replica-2:
+        condition: service_started
+
 volumes:
   pg_leader_data:
   pg_replica_1_data:
