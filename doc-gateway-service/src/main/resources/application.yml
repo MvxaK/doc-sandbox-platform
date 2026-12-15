@@ -45,11 +45,11 @@ app:
       username: ${POSTGRES_USER}
       password: ${POSTGRES_PASSWORD}
       driver-class-name: org.postgresql.Driver
-      minimum-idle: 1
+      minimum-idle: 2
       maximum-pool-size: 6
-      connection-timeout: 2000
-      keepalive-time: 30000
-      max-lifetime: 180000
+      connection-timeout: 5000
+      keepalive-time: 15000
+      max-lifetime: 45000
   minio:
     endpoint: ${MINIO_ENDPOINT}
     access-key: ${MINIO_ROOT_USER}
@@ -63,3 +63,8 @@ app:
 springdoc:
   swagger-ui:
     path: /swagger-ui.html
+
+logging:
+  level:
+    com.sandbox.gateway.config: DEBUG
+    com.zaxxer.hikari.pool.HikariPool: DEBUG
