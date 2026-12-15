@@ -44,8 +44,10 @@ public class DocumentController {
             @RequestHeader(value = "X-User-Id", defaultValue = "22222222-2222-2222-2222-222222222222") UUID userId,
             @Parameter(description = "Force full sandbox rescan bypassing SHA-256 cache (ADMIN role only)")
             @RequestParam(value = "bypassCache", defaultValue = "false") boolean bypassCache) {
+
         DocumentUploadResponse response = documentService.uploadDocument(file, userId, bypassCache);
         HttpStatus status = response.deduplicated() ? HttpStatus.OK : HttpStatus.ACCEPTED;
+
         return ResponseEntity.status(status).body(response);
     }
 
@@ -57,8 +59,10 @@ public class DocumentController {
             @RequestHeader(value = "X-User-Id", defaultValue = "22222222-2222-2222-2222-222222222222") UUID userId,
             @Parameter(description = "Force full sandbox rescan bypassing SHA-256 cache (ADMIN role only)")
             @RequestParam(value = "bypassCache", defaultValue = "false") boolean bypassCache) {
+
         BatchUploadResponse response = documentService.uploadBatch(files, userId, bypassCache);
         HttpStatus status = response.queuedForScanCount() == 0 ? HttpStatus.OK : HttpStatus.ACCEPTED;
+
         return ResponseEntity.status(status).body(response);
     }
 
@@ -85,9 +89,4 @@ public class DocumentController {
                 .body(resource);
     }
 
-    @GetMapping("/cluster-routing-check")
-    @Operation(summary = "Verify read routing to PostgreSQL replicas")
-    public Map<String, Object> checkRouting() {
-        return documentService.checkReadReplicaNode();
-    }
 }

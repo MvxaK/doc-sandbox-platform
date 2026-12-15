@@ -4,6 +4,8 @@ import com.sandbox.gateway.entity.DocumentEntity;
 import com.sandbox.gateway.model.DocumentStatus;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.util.Collection;
 import java.util.List;
@@ -22,4 +24,10 @@ public interface DocumentRepository extends JpaRepository<DocumentEntity, UUID> 
             String sha256Hash,
             Collection<DocumentStatus> statuses
     );
+
+    @Query(
+            value = "SELECT * FROM documents WHERE scan_report @> CAST(:jsonFilter AS jsonb) ORDER BY created_at DESC LIMIT 50",
+            nativeQuery = true
+    )
+    List<DocumentEntity> findByScanReportContainment(@Param("jsonFilter") String jsonFilter);
 }

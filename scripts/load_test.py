@@ -8,7 +8,7 @@ import uuid
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-ALICE_ID = "22222222-2222-2222-2222-222222222222"
+JOHN_ID = "22222222-2222-2222-2222-222222222222"
 EICAR_PAYLOAD = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
 
 
@@ -89,7 +89,7 @@ def run_load_test(base_url: str, single_count: int, batch_count: int, batch_size
         for i in range(single_count):
             sample = build_sample_file(i, shared_template)
             body, ctype = encode_multipart("file", [sample])
-            futures.append(pool.submit(post_multipart, f"{base_url}/api/v1/documents", body, ctype, ALICE_ID))
+            futures.append(pool.submit(post_multipart, f"{base_url}/api/v1/documents", body, ctype, JOHN_ID))
 
         for b in range(batch_count):
             batch_files = [
@@ -97,7 +97,7 @@ def run_load_test(base_url: str, single_count: int, batch_count: int, batch_size
                 for j in range(batch_size)
             ]
             body, ctype = encode_multipart("files", batch_files)
-            futures.append(pool.submit(post_multipart, f"{base_url}/api/v1/documents/batch", body, ctype, ALICE_ID))
+            futures.append(pool.submit(post_multipart, f"{base_url}/api/v1/documents/batch", body, ctype, JOHN_ID))
 
         for future in as_completed(futures):
             try:
@@ -152,14 +152,6 @@ def run_load_test(base_url: str, single_count: int, batch_count: int, batch_size
         status_counts["PENDING"] = pending
 
     print("Final document verdicts:", dict(status_counts))
-
-    replica_hits: Counter[str] = Counter()
-    for _ in range(20):
-        info = get_json(f"{base_url}/api/v1/documents/cluster-routing-check")
-        node_key = f"{info.get('serverAddress')} (isReplica={info.get('isReplica')})"
-        replica_hits[node_key] += 1
-
-    print("Read routing distribution across 20 checks:", dict(replica_hits))
 
 
 if __name__ == "__main__":

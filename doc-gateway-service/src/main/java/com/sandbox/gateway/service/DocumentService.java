@@ -45,8 +45,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class DocumentService {
 
-    private static final List<DocumentStatus> CACHEABLE_STATUSES =
-            List.of(DocumentStatus.RELEASED, DocumentStatus.BLOCKED);
+    private static final List<DocumentStatus> CACHEABLE_STATUSES = List.of(DocumentStatus.RELEASED, DocumentStatus.BLOCKED);
 
     private final DocumentRepository documentRepository;
     private final UserRepository userRepository;
@@ -55,7 +54,6 @@ public class DocumentService {
     private final MinioStorageService minioStorageService;
     private final DocumentMapper documentMapper;
     private final ObjectMapper objectMapper;
-    private final JdbcTemplate jdbcTemplate;
 
     @Value("${app.kafka.topics.uploaded}")
     private String uploadedTopic;
@@ -236,18 +234,6 @@ public class DocumentService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Document is not released yet: " + entity.getStatus());
         }
         return entity;
-    }
-
-    @Transactional(readOnly = true)
-    public Map<String, Object> checkReadReplicaNode() {
-        Boolean inRecovery = jdbcTemplate.queryForObject("SELECT pg_is_in_recovery()", Boolean.class);
-        Integer port = jdbcTemplate.queryForObject("SELECT inet_server_port()", Integer.class);
-        String addr = jdbcTemplate.queryForObject("SELECT inet_server_addr()::text", String.class);
-        return Map.of(
-                "isReplica", Boolean.TRUE.equals(inRecovery),
-                "serverAddress", addr != null ? addr : "unknown",
-                "internalPort", port != null ? port : 0
-        );
     }
 
     public InputStream openCleanStream(String cleanKey) {
