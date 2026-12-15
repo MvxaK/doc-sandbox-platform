@@ -16,32 +16,27 @@ import java.util.Map;
 public class DataSourceConfig {
 
     @Bean
-    @ConfigurationProperties("app.datasource.leader")
-    public DataSource leaderDataSource() {
+    @ConfigurationProperties("app.datasource.write")
+    public DataSource writeDataSource() {
         return DataSourceBuilder.create().type(HikariDataSource.class).build();
     }
 
     @Bean
-    @ConfigurationProperties("app.datasource.replica1")
-    public DataSource replica1DataSource() {
+    @ConfigurationProperties("app.datasource.read")
+    public DataSource readDataSource() {
         return DataSourceBuilder.create().type(HikariDataSource.class).build();
     }
 
     @Bean
-    @ConfigurationProperties("app.datasource.replica2")
-    public DataSource replica2DataSource() {
-        return DataSourceBuilder.create().type(HikariDataSource.class).build();
-    }
-
-    @Bean
-    public DataSource routingDataSource(@Qualifier("leaderDataSource") DataSource leader, @Qualifier("replica1DataSource") DataSource replica1, @Qualifier("replica2DataSource") DataSource replica2) {
+    public DataSource routingDataSource(
+            @Qualifier("writeDataSource") DataSource writeDataSource,
+            @Qualifier("readDataSource") DataSource readDataSource) {
         RoutingDataSource routingDataSource = new RoutingDataSource();
         routingDataSource.setTargetDataSources(Map.of(
-                DataSourceType.LEADER, leader,
-                DataSourceType.REPLICA_1, replica1,
-                DataSourceType.REPLICA_2, replica2
+                DataSourceType.WRITE, writeDataSource,
+                DataSourceType.READ, readDataSource
         ));
-        routingDataSource.setDefaultTargetDataSource(leader);
+        routingDataSource.setDefaultTargetDataSource(writeDataSource);
         routingDataSource.afterPropertiesSet();
 
         return routingDataSource;
