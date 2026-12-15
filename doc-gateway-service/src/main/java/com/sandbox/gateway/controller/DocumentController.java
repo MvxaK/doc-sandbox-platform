@@ -1,6 +1,7 @@
 package com.sandbox.gateway.controller;
 
 import com.sandbox.gateway.entity.DocumentEntity;
+import com.sandbox.gateway.model.BatchUploadResponse;
 import com.sandbox.gateway.model.DocumentResponse;
 import com.sandbox.gateway.model.DocumentUploadResponse;
 import com.sandbox.gateway.service.DocumentService;
@@ -39,7 +40,7 @@ public class DocumentController {
     @Operation(summary = "Upload a document with SHA-256 fast-path deduplication")
     public ResponseEntity<DocumentUploadResponse> upload(
             @RequestPart("file") MultipartFile file,
-            @Parameter(description = "User UUID (defaults to seeded USER alice; use 11111111-1111-1111-1111-111111111111 for ADMIN)")
+            @Parameter(description = "User UUID")
             @RequestHeader(value = "X-User-Id", defaultValue = "22222222-2222-2222-2222-222222222222") UUID userId,
             @Parameter(description = "Force full sandbox rescan bypassing SHA-256 cache (ADMIN role only)")
             @RequestParam(value = "bypassCache", defaultValue = "false") boolean bypassCache) {
@@ -48,14 +49,27 @@ public class DocumentController {
         return ResponseEntity.status(status).body(response);
     }
 
+    @PostMapping(value = "/batch", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @Operation(summary = "Upload a batch of documents atomically with SHA-256 deduplication")
+    public ResponseEntity<BatchUploadResponse> uploadBatch(
+            @RequestPart("files") List<MultipartFile> files,
+            @Parameter(description = "User UUID")
+            @RequestHeader(value = "X-User-Id", defaultValue = "22222222-2222-2222-2222-222222222222") UUID userId,
+            @Parameter(description = "Force full sandbox rescan bypassing SHA-256 cache (ADMIN role only)")
+            @RequestParam(value = "bypassCache", defaultValue = "false") boolean bypassCache) {
+        BatchUploadResponse response = documentService.uploadBatch(files, userId, bypassCache);
+        HttpStatus status = response.queuedForScanCount() == 0 ? HttpStatus.OK : HttpStatus.ACCEPTED;
+        return ResponseEntity.status(status).body(response);
+    }
+
     @GetMapping("/{id}")
-    @Operation(summary = "Get document status and sandbox scan report (served from Read Replicas)")
+    @Operation(summary = "Get document status and sandbox scan report")
     public DocumentResponse getById(@PathVariable UUID id) {
         return documentService.getDocument(id);
     }
 
     @GetMapping
-    @Operation(summary = "List recent documents (served from Read Replicas)")
+    @Operation(summary = "List recent documents")
     public List<DocumentResponse> listRecent() {
         return documentService.getRecentDocuments();
     }

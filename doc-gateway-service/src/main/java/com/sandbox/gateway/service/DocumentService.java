@@ -8,6 +8,7 @@ import com.sandbox.gateway.entity.OutboxEventEntity;
 import com.sandbox.gateway.entity.UserEntity;
 import com.sandbox.gateway.event.DocumentUploadedEvent;
 import com.sandbox.gateway.mapper.DocumentMapper;
+import com.sandbox.gateway.model.BatchUploadResponse;
 import com.sandbox.gateway.model.DocumentResponse;
 import com.sandbox.gateway.model.DocumentStatus;
 import com.sandbox.gateway.model.DocumentUploadResponse;
@@ -31,6 +32,7 @@ import java.io.InputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -58,19 +60,65 @@ public class DocumentService {
     @Value("${app.kafka.topics.uploaded}")
     private String uploadedTopic;
 
+    @Value("${app.upload.max-batch-size:25}")
+    private int maxBatchSize;
+
     @Transactional
     public DocumentUploadResponse uploadDocument(MultipartFile file, UUID userId, boolean bypassCache) {
-        if (file.isEmpty()) {
+        if (file == null || file.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Uploaded file must not be empty");
         }
+        UserEntity user = resolveAndAuthorizeUser(userId, bypassCache);
+        return processSingleFile(file, user, bypassCache);
+    }
 
+    @Transactional
+    public BatchUploadResponse uploadBatch(List<MultipartFile> files, UUID userId, boolean bypassCache) {
+        if (files == null || files.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "At least one file must be provided");
+        }
+        if (files.size() > maxBatchSize) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Batch size exceeds maximum allowed limit of " + maxBatchSize
+            );
+        }
+        for (MultipartFile file : files) {
+            if (file == null || file.isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Batch contains an empty file");
+            }
+        }
+
+        UserEntity user = resolveAndAuthorizeUser(userId, bypassCache);
+        List<DocumentUploadResponse> items = new ArrayList<>(files.size());
+        int deduplicatedCount = 0;
+
+        for (MultipartFile file : files) {
+            DocumentUploadResponse response = processSingleFile(file, user, bypassCache);
+            if (response.deduplicated()) {
+                deduplicatedCount++;
+            }
+            items.add(response);
+        }
+
+        int queuedCount = items.size() - deduplicatedCount;
+        log.info("Processed batch of {} files for user {} (deduplicated={}, queued={})",
+                items.size(), user.getUsername(), deduplicatedCount, queuedCount);
+
+        return documentMapper.toBatchUploadResponse(items, deduplicatedCount, queuedCount);
+    }
+
+    private UserEntity resolveAndAuthorizeUser(UUID userId, boolean bypassCache) {
         UserEntity user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found: " + userId));
 
         if (bypassCache && user.getRole() != UserRole.ADMIN) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only ADMIN role can bypass SHA-256 fast-path cache");
         }
+        return user;
+    }
 
+    private DocumentUploadResponse processSingleFile(MultipartFile file, UserEntity user, boolean bypassCache) {
         byte[] bytes = extractBytes(file);
         String sha256 = calculateSha256(bytes);
         UUID docId = UUID.randomUUID();
@@ -117,9 +165,6 @@ public class DocumentService {
                         ))
                         .createdAt(now)
                         .build());
-
-                log.info("Fast-path SHA-256 cache hit for user {}: doc {} reused verdict {} from {}",
-                        user.getUsername(), docId, cached.getStatus(), cached.getId());
 
                 return documentMapper.toUploadResponse(deduplicatedEntity, true);
             }
@@ -193,10 +238,6 @@ public class DocumentService {
         return entity;
     }
 
-    public InputStream openCleanStream(String cleanKey) {
-        return minioStorageService.getCleanFile(cleanKey);
-    }
-
     @Transactional(readOnly = true)
     public Map<String, Object> checkReadReplicaNode() {
         Boolean inRecovery = jdbcTemplate.queryForObject("SELECT pg_is_in_recovery()", Boolean.class);
@@ -207,6 +248,10 @@ public class DocumentService {
                 "serverAddress", addr != null ? addr : "unknown",
                 "internalPort", port != null ? port : 0
         );
+    }
+
+    public InputStream openCleanStream(String cleanKey) {
+        return minioStorageService.getCleanFile(cleanKey);
     }
 
     private byte[] extractBytes(MultipartFile file) {
