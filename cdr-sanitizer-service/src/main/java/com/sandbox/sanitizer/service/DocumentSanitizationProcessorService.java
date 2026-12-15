@@ -48,6 +48,7 @@ public class DocumentSanitizationProcessorService {
     @Transactional
     public void onDocumentScanned(ConsumerRecord<String, String> record) {
         DocumentScannedEvent event = deserializeEvent(record.value());
+
         ProcessedEventId idempotencyKey = new ProcessedEventId(event.eventId(), consumerGroup);
 
         if (processedEventRepository.existsById(idempotencyKey)) {

@@ -131,8 +131,6 @@ public class DocumentScanProcessorService {
         report.put("executionTimeMs", result.executionTimeMs());
         report.put("summary", result.summary());
         report.put("findings", result.findings());
-        report.put("kafkaPartition", partition);
-        report.put("kafkaOffset", offset);
 
         return report;
     }
