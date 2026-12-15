@@ -77,7 +77,7 @@ public class DocumentScanProcessorService {
         Instant now = Instant.now();
         DocumentStatus nextStatus = result.clean() ? DocumentStatus.SCANNED_CLEAN : DocumentStatus.BLOCKED;
         document.setStatus(nextStatus);
-        document.setScanReport(buildReportMap(result, record.partition(), record.offset()));
+        document.setScanReport(buildReportMap(result));
         document.setUpdatedAt(now);
         documentRepository.save(document);
 
@@ -119,19 +119,20 @@ public class DocumentScanProcessorService {
                 .createdAt(now)
                 .build());
 
-        log.info("Scanned document {} on partition {} -> status={}, risk={}", document.getId(), record.partition(), nextStatus, result.riskLevel());
+        log.info("Scanned document {} on partition {} -> status={}, risk={}",
+                document.getId(), record.partition(), nextStatus, result.riskLevel());
     }
 
-    private Map<String, Object> buildReportMap(ScanResult result, int partition, long offset) {
+    private Map<String, Object> buildReportMap(ScanResult result) {
         Map<String, Object> report = new LinkedHashMap<>();
         report.put("stage", "SANDBOX_SCANNED");
+        report.put("deduplicated", false);
         report.put("riskLevel", result.riskLevel().name());
         report.put("clean", result.clean());
         report.put("detectedMimeType", result.detectedMimeType());
         report.put("executionTimeMs", result.executionTimeMs());
         report.put("summary", result.summary());
         report.put("findings", result.findings());
-
         return report;
     }
 

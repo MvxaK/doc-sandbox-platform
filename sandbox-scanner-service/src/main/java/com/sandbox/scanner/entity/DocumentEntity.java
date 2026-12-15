@@ -33,6 +33,9 @@ public class DocumentEntity {
     @Id
     private UUID id;
 
+    @Column(name = "uploaded_by", insertable = false, updatable = false)
+    private UUID uploadedBy;
+
     @Column(name = "original_filename", nullable = false)
     private String originalFilename;
 
@@ -49,7 +52,7 @@ public class DocumentEntity {
     @Column(nullable = false, length = 32)
     private DocumentStatus status;
 
-    @Column(name = "quarantine_key", nullable = false, length = 512)
+    @Column(name = "quarantine_key", length = 512)
     private String quarantineKey;
 
     @Column(name = "clean_key", length = 512)

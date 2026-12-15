@@ -5,6 +5,7 @@ import com.sandbox.gateway.model.DocumentResponse;
 import com.sandbox.gateway.model.DocumentUploadResponse;
 import com.sandbox.gateway.service.DocumentService;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.io.InputStreamResource;
@@ -15,7 +16,9 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
@@ -33,9 +36,16 @@ public class DocumentController {
     private final DocumentService documentService;
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @Operation(summary = "Upload a document into quarantine and enqueue sandbox scan")
-    public ResponseEntity<DocumentUploadResponse> upload(@RequestPart("file") MultipartFile file) {
-        return ResponseEntity.status(HttpStatus.ACCEPTED).body(documentService.uploadDocument(file));
+    @Operation(summary = "Upload a document with SHA-256 fast-path deduplication")
+    public ResponseEntity<DocumentUploadResponse> upload(
+            @RequestPart("file") MultipartFile file,
+            @Parameter(description = "User UUID (defaults to seeded USER alice; use 11111111-1111-1111-1111-111111111111 for ADMIN)")
+            @RequestHeader(value = "X-User-Id", defaultValue = "22222222-2222-2222-2222-222222222222") UUID userId,
+            @Parameter(description = "Force full sandbox rescan bypassing SHA-256 cache (ADMIN role only)")
+            @RequestParam(value = "bypassCache", defaultValue = "false") boolean bypassCache) {
+        DocumentUploadResponse response = documentService.uploadDocument(file, userId, bypassCache);
+        HttpStatus status = response.deduplicated() ? HttpStatus.OK : HttpStatus.ACCEPTED;
+        return ResponseEntity.status(status).body(response);
     }
 
     @GetMapping("/{id}")

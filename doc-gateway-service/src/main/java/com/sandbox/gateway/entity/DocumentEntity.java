@@ -5,7 +5,10 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
+import jakarta.persistence.FetchType;
 import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 import lombok.AllArgsConstructor;
@@ -33,6 +36,10 @@ public class DocumentEntity {
     @Id
     private UUID id;
 
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "uploaded_by", nullable = false)
+    private UserEntity uploadedBy;
+
     @Column(name = "original_filename", nullable = false)
     private String originalFilename;
 
@@ -49,7 +56,7 @@ public class DocumentEntity {
     @Column(nullable = false, length = 32)
     private DocumentStatus status;
 
-    @Column(name = "quarantine_key", nullable = false, length = 512)
+    @Column(name = "quarantine_key", length = 512)
     private String quarantineKey;
 
     @Column(name = "clean_key", length = 512)

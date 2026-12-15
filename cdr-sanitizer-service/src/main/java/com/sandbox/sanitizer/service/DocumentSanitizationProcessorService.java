@@ -22,6 +22,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -48,7 +50,6 @@ public class DocumentSanitizationProcessorService {
     @Transactional
     public void onDocumentScanned(ConsumerRecord<String, String> record) {
         DocumentScannedEvent event = deserializeEvent(record.value());
-
         ProcessedEventId idempotencyKey = new ProcessedEventId(event.eventId(), consumerGroup);
 
         if (processedEventRepository.existsById(idempotencyKey)) {
@@ -102,9 +103,11 @@ public class DocumentSanitizationProcessorService {
         CdrAuditMetadata auditMetadata = cdrAuditMapper.toAuditMetadata(event, result, now);
         Map<String, Object> updatedReport = new LinkedHashMap<>(document.getScanReport());
         updatedReport.put("stage", "RELEASED");
-        updatedReport.put("cdr", objectMapper.convertValue(auditMetadata, new TypeReference<>(){}));
+        updatedReport.put("cdr", objectMapper.convertValue(auditMetadata, new TypeReference<>() {}));
 
+        String quarantineKeyToDelete = event.quarantineKey();
         document.setStatus(DocumentStatus.RELEASED);
+        document.setQuarantineKey(null);
         document.setCleanKey(cleanKey);
         document.setScanReport(updatedReport);
         document.setUpdatedAt(now);
@@ -131,7 +134,15 @@ public class DocumentSanitizationProcessorService {
                 .createdAt(now)
                 .build());
 
-        log.info("Sanitized and released document {} via strategy {} on partition {}", document.getId(), result.strategy(), record.partition());
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                minioCdrStorageService.removeQuarantineFile(quarantineKeyToDelete);
+            }
+        });
+
+        log.info("Sanitized and released document {} via strategy {} on partition {}",
+                document.getId(), result.strategy(), record.partition());
     }
 
     private DocumentScannedEvent deserializeEvent(String rawJson) {

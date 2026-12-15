@@ -6,6 +6,8 @@ import java.util.UUID;
 
 public record DocumentResponse(
         UUID id,
+        UUID uploadedBy,
+        String uploadedByUsername,
         String originalFilename,
         String contentType,
         long fileSize,
@@ -13,6 +15,7 @@ public record DocumentResponse(
         DocumentStatus status,
         Map<String, Object> scanReport,
         boolean downloadable,
+        boolean deduplicated,
         Instant createdAt,
         Instant updatedAt
 ) {

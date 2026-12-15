@@ -3,13 +3,16 @@ package com.sandbox.sanitizer.service;
 import io.minio.GetObjectArgs;
 import io.minio.MinioClient;
 import io.minio.PutObjectArgs;
+import io.minio.RemoveObjectArgs;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class MinioCdrStorageService {
@@ -29,7 +32,6 @@ public class MinioCdrStorageService {
                         .object(objectKey)
                         .build()
         )) {
-
             return stream.readAllBytes();
         } catch (Exception e) {
             throw new IllegalStateException("Failed to read quarantine object: " + objectKey, e);
@@ -48,6 +50,21 @@ public class MinioCdrStorageService {
             );
         } catch (Exception e) {
             throw new IllegalStateException("Failed to write clean object: " + objectKey, e);
+        }
+    }
+
+    public void removeQuarantineFile(String objectKey) {
+        if (objectKey == null) {
+            return;
+        }
+        try {
+            minioClient.removeObject(RemoveObjectArgs.builder()
+                    .bucket(quarantineBucket)
+                    .object(objectKey)
+                    .build()
+            );
+        } catch (Exception e) {
+            log.warn("Failed to delete quarantine object {}: {}", objectKey, e.getMessage());
         }
     }
 }
