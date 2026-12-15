@@ -81,9 +81,7 @@ public class SandboxEngineService {
         RiskLevel overallRisk = resolveOverallRisk(findings);
         boolean clean = overallRisk != RiskLevel.MALICIOUS;
         long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs);
-        String summary = findings.isEmpty()
-                ? "No active threats or structural anomalies detected"
-                : "Detected " + findings.size() + " finding(s) in isolated sandbox";
+        String summary = findings.isEmpty() ? "No active threats or structural anomalies detected" : "Detected " + findings.size() + " finding(s) in isolated sandbox";
 
         return new ScanResult(overallRisk, clean, detectedMime, findings, elapsedMs, summary);
     }
