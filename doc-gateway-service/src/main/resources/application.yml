@@ -30,6 +30,9 @@ spring:
 app:
   upload:
     max-batch-size: 25
+  quarantine:
+    retention-days: 14
+    cleanup-cron: "0 0 3 * * *"
   datasource:
     write:
       jdbc-url: ${PG_WRITE_URL}

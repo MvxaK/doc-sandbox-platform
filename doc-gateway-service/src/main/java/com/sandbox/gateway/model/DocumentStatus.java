@@ -5,5 +5,6 @@ public enum DocumentStatus {
     SCANNING,
     SCANNED_CLEAN,
     RELEASED,
-    BLOCKED
+    BLOCKED,
+    DELETED
 }

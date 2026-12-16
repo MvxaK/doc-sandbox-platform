@@ -22,6 +22,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -74,10 +76,7 @@ public class DocumentService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "At least one file must be provided");
         }
         if (files.size() > maxBatchSize) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Batch size exceeds maximum allowed limit of " + maxBatchSize
-            );
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Batch size exceeds maximum allowed limit of " + maxBatchSize);
         }
         for (MultipartFile file : files) {
             if (file == null || file.isEmpty()) {
@@ -98,8 +97,7 @@ public class DocumentService {
         }
 
         int queuedCount = items.size() - deduplicatedCount;
-        log.info("Processed batch of {} files for user {} (deduplicated={}, queued={})",
-                items.size(), user.getUsername(), deduplicatedCount, queuedCount);
+        log.info("Processed batch of {} files for user {} (deduplicated={}, queued={})", items.size(), user.getUsername(), deduplicatedCount, queuedCount);
 
         return documentMapper.toBatchUploadResponse(items, deduplicatedCount, queuedCount);
     }
@@ -111,6 +109,7 @@ public class DocumentService {
         if (bypassCache && user.getRole() != UserRole.ADMIN) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only ADMIN role can bypass SHA-256 fast-path cache");
         }
+
         return user;
     }
 
@@ -123,8 +122,8 @@ public class DocumentService {
         Instant now = Instant.now();
 
         if (!bypassCache) {
-            Optional<DocumentEntity> cachedOpt =
-                    documentRepository.findFirstBySha256HashAndStatusInOrderByCreatedAtDesc(sha256, CACHEABLE_STATUSES);
+            Optional<DocumentEntity> cachedOpt = documentRepository.findFirstBySha256HashAndStatusInOrderByCreatedAtDesc(sha256, CACHEABLE_STATUSES);
+
             if (cachedOpt.isPresent()) {
                 DocumentEntity cached = cachedOpt.get();
                 Map<String, Object> cachedReport = new LinkedHashMap<>(cached.getScanReport());
@@ -224,6 +223,68 @@ public class DocumentService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Document is not released yet: " + entity.getStatus());
         }
         return entity;
+    }
+
+    @Transactional
+    public void deleteDocument(UUID documentId, UUID userId) {
+        UserEntity user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found: " + userId));
+
+        DocumentEntity entity = documentRepository.findWithUserById(documentId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Document not found"));
+
+        if (entity.getStatus() == DocumentStatus.DELETED) {
+            return;
+        }
+
+        boolean isOwner = entity.getUploadedBy().getId().equals(userId);
+        if (!isOwner && user.getRole() != UserRole.ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only document owner or ADMIN can delete this document");
+        }
+
+        if (entity.getStatus() == DocumentStatus.SCANNING) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Document is currently being scanned; try again shortly");
+        }
+
+        String quarantineKeyToDelete = entity.getQuarantineKey();
+        String cleanKeyToDelete = entity.getCleanKey();
+        DocumentStatus previousStatus = entity.getStatus();
+        Instant now = Instant.now();
+
+        entity.setStatus(DocumentStatus.DELETED);
+        entity.setQuarantineKey(null);
+        entity.setCleanKey(null);
+        entity.setUpdatedAt(now);
+        documentRepository.saveAndFlush(entity);
+
+        boolean shouldDeleteCleanFile = cleanKeyToDelete != null && documentRepository.countByCleanKeyAndStatusNot(cleanKeyToDelete, DocumentStatus.DELETED) == 0;
+
+        auditLogRepository.save(AuditLogEntity.builder()
+                .id(UUID.randomUUID())
+                .documentId(documentId)
+                .serviceName("doc-gateway-service")
+                .action("DOCUMENT_DELETED")
+                .details(Map.of(
+                        "deletedBy", user.getUsername(),
+                        "previousStatus", previousStatus.name(),
+                        "physicalCleanFileDeleted", shouldDeleteCleanFile
+                ))
+                .createdAt(now)
+                .build());
+
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                if (quarantineKeyToDelete != null) {
+                    minioStorageService.removeQuarantineFile(quarantineKeyToDelete);
+                }
+                if (shouldDeleteCleanFile) {
+                    minioStorageService.removeCleanFile(cleanKeyToDelete);
+                }
+            }
+        });
+
+        log.info("Deleted document {} by user {} (previousStatus={})", documentId, user.getUsername(), previousStatus);
     }
 
     public InputStream openCleanStream(String cleanKey) {

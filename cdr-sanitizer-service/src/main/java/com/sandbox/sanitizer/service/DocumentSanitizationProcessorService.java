@@ -65,7 +65,10 @@ public class DocumentSanitizationProcessorService {
         Instant now = Instant.now();
 
         if (!event.getClean()) {
+            String quarantineKeyToDelete = document.getQuarantineKey() != null ? document.getQuarantineKey() : (event.getQuarantineKey().isBlank() ? null : event.getQuarantineKey());
+
             document.setStatus(DocumentStatus.BLOCKED);
+            document.setQuarantineKey(null);
             document.setUpdatedAt(now);
             documentRepository.save(document);
 
@@ -82,13 +85,23 @@ public class DocumentSanitizationProcessorService {
                     .action("CDR_RELEASE_DENIED_MALICIOUS")
                     .details(Map.of(
                             "riskLevel", event.getRiskLevel().name(),
+                            "quarantineCleaned", quarantineKeyToDelete != null,
                             "partition", record.partition(),
                             "offset", record.offset()
                     ))
                     .createdAt(now)
                     .build());
 
-            log.warn("Blocked document {} confirmed in CDR stage; release denied", document.getId());
+            if (quarantineKeyToDelete != null) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        minioCdrStorageService.removeQuarantineFile(quarantineKeyToDelete);
+                    }
+                });
+            }
+
+            log.warn("Blocked document {} confirmed in CDR stage; quarantine file removed", document.getId());
             return;
         }
 

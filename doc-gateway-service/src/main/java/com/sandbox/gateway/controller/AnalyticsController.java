@@ -23,28 +23,25 @@ import java.util.UUID;
 @RequiredArgsConstructor
 @Tag(name = "Security Analytics")
 public class AnalyticsController {
+    private static final String DEFAULT_ADMIN_ID = "11111111-1111-1111-1111-111111111111";
 
     private final AnalyticsService analyticsService;
 
     @GetMapping("/documents/{documentId}/audit")
     @Operation(summary = "Query partitioned audit_logs table by documentId and optional time window (ADMIN only)")
     public List<AuditLogResponse> getAuditTrail(
-            @Parameter(description = "Admin UUID (defaults to seeded ADMIN)")
-            @RequestHeader(value = "X-User-Id", defaultValue = "11111111-1111-1111-1111-111111111111") UUID userId,
+            @Parameter(description = "Admin UUID (defaults to seeded ADMIN)") @RequestHeader(value = "X-User-Id", defaultValue = DEFAULT_ADMIN_ID) UUID userId,
             @PathVariable UUID documentId,
             @RequestParam(required = false) Instant from,
             @RequestParam(required = false) Instant to) {
-
         return analyticsService.getDocumentAuditTrail(userId, documentId, from, to);
     }
 
     @GetMapping("/threats")
     @Operation(summary = "Search documents by JSONB finding ruleCode using GIN index (ADMIN only)")
     public List<DocumentResponse> searchByThreatRule(
-            @Parameter(description = "Admin UUID (defaults to seeded ADMIN)")
-            @RequestHeader(value = "X-User-Id", defaultValue = "11111111-1111-1111-1111-111111111111") UUID userId,
-            @Parameter(description = "Rule code, e.g. EICAR_TEST_SIGNATURE, PDF_AUTO_TRIGGER_ACTION, EXECUTABLE_PAYLOAD_DISGUISED")
-            @RequestParam(defaultValue = "EICAR_TEST_SIGNATURE") String ruleCode) {
+            @Parameter(description = "Admin UUID (defaults to seeded ADMIN)") @RequestHeader(value = "X-User-Id", defaultValue = DEFAULT_ADMIN_ID) UUID userId,
+            @Parameter(description = "Rule code, e.g. EICAR_TEST_SIGNATURE, PDF_AUTO_TRIGGER_ACTION, EXECUTABLE_PAYLOAD_DISGUISED") @RequestParam(defaultValue = "EICAR_TEST_SIGNATURE") String ruleCode) {
 
         return analyticsService.findDocumentsByThreatRule(userId, ruleCode);
     }

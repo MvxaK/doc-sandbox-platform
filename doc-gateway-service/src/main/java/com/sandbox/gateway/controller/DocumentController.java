@@ -10,10 +10,12 @@ import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.io.InputStreamResource;
+import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -24,8 +26,8 @@ import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 @RestController
@@ -33,6 +35,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 @Tag(name = "Document Sandbox Gateway")
 public class DocumentController {
+    private static final String DEFAULT_USER_ID = "22222222-2222-2222-2222-222222222222";
 
     private final DocumentService documentService;
 
@@ -40,11 +43,8 @@ public class DocumentController {
     @Operation(summary = "Upload a document with SHA-256 fast-path deduplication")
     public ResponseEntity<DocumentUploadResponse> upload(
             @RequestPart("file") MultipartFile file,
-            @Parameter(description = "User UUID")
-            @RequestHeader(value = "X-User-Id", defaultValue = "22222222-2222-2222-2222-222222222222") UUID userId,
-            @Parameter(description = "Force full sandbox rescan bypassing SHA-256 cache (ADMIN role only)")
-            @RequestParam(value = "bypassCache", defaultValue = "false") boolean bypassCache) {
-
+            @Parameter(description = "User UUID") @RequestHeader(value = "X-User-Id", defaultValue = DEFAULT_USER_ID) UUID userId,
+            @Parameter(description = "Force full sandbox rescan bypassing SHA-256 cache (ADMIN role only)") @RequestParam(value = "bypassCache", defaultValue = "false") boolean bypassCache) {
         DocumentUploadResponse response = documentService.uploadDocument(file, userId, bypassCache);
         HttpStatus status = response.deduplicated() ? HttpStatus.OK : HttpStatus.ACCEPTED;
 
@@ -55,11 +55,8 @@ public class DocumentController {
     @Operation(summary = "Upload a batch of documents atomically with SHA-256 deduplication")
     public ResponseEntity<BatchUploadResponse> uploadBatch(
             @RequestPart("files") List<MultipartFile> files,
-            @Parameter(description = "User UUID")
-            @RequestHeader(value = "X-User-Id", defaultValue = "22222222-2222-2222-2222-222222222222") UUID userId,
-            @Parameter(description = "Force full sandbox rescan bypassing SHA-256 cache (ADMIN role only)")
-            @RequestParam(value = "bypassCache", defaultValue = "false") boolean bypassCache) {
-
+            @Parameter(description = "User UUID") @RequestHeader(value = "X-User-Id", defaultValue = DEFAULT_USER_ID) UUID userId,
+            @Parameter(description = "Force full sandbox rescan bypassing SHA-256 cache (ADMIN role only)") @RequestParam(value = "bypassCache", defaultValue = "false") boolean bypassCache) {
         BatchUploadResponse response = documentService.uploadBatch(files, userId, bypassCache);
         HttpStatus status = response.queuedForScanCount() == 0 ? HttpStatus.OK : HttpStatus.ACCEPTED;
 
@@ -83,10 +80,24 @@ public class DocumentController {
     public ResponseEntity<InputStreamResource> downloadClean(@PathVariable UUID id) {
         DocumentEntity entity = documentService.getDownloadableEntity(id);
         InputStreamResource resource = new InputStreamResource(documentService.openCleanStream(entity.getCleanKey()));
+
+        ContentDisposition disposition = ContentDisposition.attachment()
+                .filename("clean_" + entity.getOriginalFilename(), StandardCharsets.UTF_8)
+                .build();
+
         return ResponseEntity.ok()
-                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"clean_" + entity.getOriginalFilename() + "\"")
+                .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
                 .contentType(MediaType.parseMediaType(entity.getContentType()))
                 .body(resource);
     }
 
+    @DeleteMapping("/{id}")
+    @Operation(summary = "Soft-delete document and purge MinIO artifacts")
+    public ResponseEntity<Void> deleteDocument(
+            @PathVariable UUID id,
+            @Parameter(description = "User UUID (owner or ADMIN)") @RequestHeader(value = "X-User-Id", defaultValue = DEFAULT_USER_ID) UUID userId) {
+        documentService.deleteDocument(id, userId);
+
+        return ResponseEntity.noContent().build();
+    }
 }
