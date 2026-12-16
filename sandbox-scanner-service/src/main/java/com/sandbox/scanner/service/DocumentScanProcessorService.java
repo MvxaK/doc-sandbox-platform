@@ -1,14 +1,13 @@
 package com.sandbox.scanner.service;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.protobuf.InvalidProtocolBufferException;
+import com.sandbox.events.proto.DocumentScannedEvent;
+import com.sandbox.events.proto.DocumentUploadedEvent;
 import com.sandbox.scanner.entity.AuditLogEntity;
 import com.sandbox.scanner.entity.DocumentEntity;
 import com.sandbox.scanner.entity.OutboxEventEntity;
 import com.sandbox.scanner.entity.ProcessedEventEntity;
 import com.sandbox.scanner.entity.ProcessedEventId;
-import com.sandbox.scanner.event.DocumentScannedEvent;
-import com.sandbox.scanner.event.DocumentUploadedEvent;
 import com.sandbox.scanner.mapper.ScanEventMapper;
 import com.sandbox.scanner.model.DocumentStatus;
 import com.sandbox.scanner.model.ScanResult;
@@ -41,7 +40,6 @@ public class DocumentScanProcessorService {
     private final MinioQuarantineReaderService minioQuarantineReaderService;
     private final SandboxEngineService sandboxEngineService;
     private final ScanEventMapper scanEventMapper;
-    private final ObjectMapper objectMapper;
 
     @Value("${app.kafka.consumer-group}")
     private String consumerGroup;
@@ -51,26 +49,28 @@ public class DocumentScanProcessorService {
 
     @KafkaListener(topics = "${app.kafka.topics.uploaded}", concurrency = "3")
     @Transactional
-    public void onDocumentUploaded(ConsumerRecord<String, String> record) {
+    public void onDocumentUploaded(ConsumerRecord<String, byte[]> record) {
         DocumentUploadedEvent event = deserializeEvent(record.value());
-        ProcessedEventId idempotencyKey = new ProcessedEventId(event.eventId(), consumerGroup);
+        UUID eventId = UUID.fromString(event.getEventId());
+        UUID documentId = UUID.fromString(event.getDocumentId());
+        ProcessedEventId idempotencyKey = new ProcessedEventId(eventId, consumerGroup);
 
         if (processedEventRepository.existsById(idempotencyKey)) {
-            log.info("Skipping duplicate event {} for document {}", event.eventId(), event.documentId());
+            log.info("Skipping duplicate event {} for document {}", eventId, documentId);
             return;
         }
 
-        DocumentEntity document = documentRepository.findById(event.documentId())
-                .orElseThrow(() -> new IllegalStateException("Document not found: " + event.documentId()));
+        DocumentEntity document = documentRepository.findById(documentId)
+                .orElseThrow(() -> new IllegalStateException("Document not found: " + documentId));
 
         document.setStatus(DocumentStatus.SCANNING);
         document.setUpdatedAt(Instant.now());
         documentRepository.saveAndFlush(document);
 
-        byte[] content = minioQuarantineReaderService.readQuarantinedBytes(event.quarantineKey());
+        byte[] content = minioQuarantineReaderService.readQuarantinedBytes(event.getQuarantineKey());
         ScanResult result = sandboxEngineService.analyze(
-                event.originalFilename(),
-                event.contentType(),
+                event.getOriginalFilename(),
+                event.getContentType(),
                 content
         );
 
@@ -82,7 +82,7 @@ public class DocumentScanProcessorService {
         documentRepository.save(document);
 
         processedEventRepository.save(ProcessedEventEntity.builder()
-                .eventId(event.eventId())
+                .eventId(eventId)
                 .consumerGroup(consumerGroup)
                 .processedAt(now)
                 .build());
@@ -102,25 +102,25 @@ public class DocumentScanProcessorService {
                 .createdAt(now)
                 .build());
 
+        UUID scannedEventId = UUID.randomUUID();
         DocumentScannedEvent scannedEvent = scanEventMapper.toScannedEvent(
                 event,
                 result,
-                UUID.randomUUID(),
+                scannedEventId,
                 now
         );
 
         outboxEventRepository.save(OutboxEventEntity.builder()
-                .id(scannedEvent.eventId())
+                .id(scannedEventId)
                 .aggregateType("DOCUMENT")
                 .aggregateId(document.getId())
                 .topic(scannedTopic)
-                .payload(serializeEvent(scannedEvent))
+                .payload(scannedEvent.toByteArray())
                 .published(false)
                 .createdAt(now)
                 .build());
 
-        log.info("Scanned document {} on partition {} -> status={}, risk={}",
-                document.getId(), record.partition(), nextStatus, result.riskLevel());
+        log.info("Scanned document {} on partition {} -> status={}, risk={}", document.getId(), record.partition(), nextStatus, result.riskLevel());
     }
 
     private Map<String, Object> buildReportMap(ScanResult result) {
@@ -133,22 +133,15 @@ public class DocumentScanProcessorService {
         report.put("executionTimeMs", result.executionTimeMs());
         report.put("summary", result.summary());
         report.put("findings", result.findings());
+
         return report;
     }
 
-    private DocumentUploadedEvent deserializeEvent(String rawJson) {
+    private DocumentUploadedEvent deserializeEvent(byte[] rawBytes) {
         try {
-            return objectMapper.readValue(rawJson, DocumentUploadedEvent.class);
-        } catch (JsonProcessingException e) {
-            throw new IllegalArgumentException("Malformed DocumentUploadedEvent JSON", e);
-        }
-    }
-
-    private String serializeEvent(DocumentScannedEvent event) {
-        try {
-            return objectMapper.writeValueAsString(event);
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException("Failed to serialize DocumentScannedEvent", e);
+            return DocumentUploadedEvent.parseFrom(rawBytes);
+        } catch (InvalidProtocolBufferException e) {
+            throw new IllegalArgumentException("Malformed DocumentUploadedEvent Protobuf", e);
         }
     }
 }

@@ -1,13 +1,13 @@
 package com.sandbox.sanitizer.service;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.protobuf.InvalidProtocolBufferException;
+import com.sandbox.events.proto.DocumentScannedEvent;
 import com.sandbox.sanitizer.entity.AuditLogEntity;
 import com.sandbox.sanitizer.entity.DocumentEntity;
 import com.sandbox.sanitizer.entity.ProcessedEventEntity;
 import com.sandbox.sanitizer.entity.ProcessedEventId;
-import com.sandbox.sanitizer.event.DocumentScannedEvent;
 import com.sandbox.sanitizer.mapper.CdrAuditMapper;
 import com.sandbox.sanitizer.model.CdrAuditMetadata;
 import com.sandbox.sanitizer.model.DocumentStatus;
@@ -48,27 +48,29 @@ public class DocumentSanitizationProcessorService {
 
     @KafkaListener(topics = "${app.kafka.topics.scanned}", concurrency = "3")
     @Transactional
-    public void onDocumentScanned(ConsumerRecord<String, String> record) {
+    public void onDocumentScanned(ConsumerRecord<String, byte[]> record) {
         DocumentScannedEvent event = deserializeEvent(record.value());
-        ProcessedEventId idempotencyKey = new ProcessedEventId(event.eventId(), consumerGroup);
+        UUID eventId = UUID.fromString(event.getEventId());
+        UUID documentId = UUID.fromString(event.getDocumentId());
+        ProcessedEventId idempotencyKey = new ProcessedEventId(eventId, consumerGroup);
 
         if (processedEventRepository.existsById(idempotencyKey)) {
-            log.info("Skipping duplicate scanned event {} for document {}", event.eventId(), event.documentId());
+            log.info("Skipping duplicate scanned event {} for document {}", eventId, documentId);
             return;
         }
 
-        DocumentEntity document = documentRepository.findById(event.documentId())
-                .orElseThrow(() -> new IllegalStateException("Document not found: " + event.documentId()));
+        DocumentEntity document = documentRepository.findById(documentId)
+                .orElseThrow(() -> new IllegalStateException("Document not found: " + documentId));
 
         Instant now = Instant.now();
 
-        if (!event.clean()) {
+        if (!event.getClean()) {
             document.setStatus(DocumentStatus.BLOCKED);
             document.setUpdatedAt(now);
             documentRepository.save(document);
 
             processedEventRepository.save(ProcessedEventEntity.builder()
-                    .eventId(event.eventId())
+                    .eventId(eventId)
                     .consumerGroup(consumerGroup)
                     .processedAt(now)
                     .build());
@@ -79,7 +81,7 @@ public class DocumentSanitizationProcessorService {
                     .serviceName("cdr-sanitizer-service")
                     .action("CDR_RELEASE_DENIED_MALICIOUS")
                     .details(Map.of(
-                            "riskLevel", event.riskLevel().name(),
+                            "riskLevel", event.getRiskLevel().name(),
                             "partition", record.partition(),
                             "offset", record.offset()
                     ))
@@ -90,22 +92,22 @@ public class DocumentSanitizationProcessorService {
             return;
         }
 
-        byte[] rawBytes = minioCdrStorageService.readQuarantineFile(event.quarantineKey());
+        byte[] rawBytes = minioCdrStorageService.readQuarantineFile(event.getQuarantineKey());
         SanitizationResult result = cdrSanitizerEngine.sanitize(
-                event.originalFilename(),
-                event.contentType(),
+                event.getOriginalFilename(),
+                event.getContentType(),
                 rawBytes
         );
 
-        String cleanKey = document.getId() + "/clean_" + event.originalFilename();
-        minioCdrStorageService.writeCleanFile(cleanKey, result.sanitizedBytes(), event.contentType());
+        String cleanKey = document.getId() + "/clean_" + event.getOriginalFilename();
+        minioCdrStorageService.writeCleanFile(cleanKey, result.sanitizedBytes(), event.getContentType());
 
         CdrAuditMetadata auditMetadata = cdrAuditMapper.toAuditMetadata(event, result, now);
         Map<String, Object> updatedReport = new LinkedHashMap<>(document.getScanReport());
         updatedReport.put("stage", "RELEASED");
         updatedReport.put("cdr", objectMapper.convertValue(auditMetadata, new TypeReference<>() {}));
 
-        String quarantineKeyToDelete = event.quarantineKey();
+        String quarantineKeyToDelete = event.getQuarantineKey();
         document.setStatus(DocumentStatus.RELEASED);
         document.setQuarantineKey(null);
         document.setCleanKey(cleanKey);
@@ -114,7 +116,7 @@ public class DocumentSanitizationProcessorService {
         documentRepository.save(document);
 
         processedEventRepository.save(ProcessedEventEntity.builder()
-                .eventId(event.eventId())
+                .eventId(eventId)
                 .consumerGroup(consumerGroup)
                 .processedAt(now)
                 .build());
@@ -145,11 +147,11 @@ public class DocumentSanitizationProcessorService {
                 document.getId(), result.strategy(), record.partition());
     }
 
-    private DocumentScannedEvent deserializeEvent(String rawJson) {
+    private DocumentScannedEvent deserializeEvent(byte[] rawBytes) {
         try {
-            return objectMapper.readValue(rawJson, DocumentScannedEvent.class);
-        } catch (JsonProcessingException e) {
-            throw new IllegalArgumentException("Malformed DocumentScannedEvent JSON", e);
+            return DocumentScannedEvent.parseFrom(rawBytes);
+        } catch (InvalidProtocolBufferException e) {
+            throw new IllegalArgumentException("Malformed DocumentScannedEvent Protobuf", e);
         }
     }
 }

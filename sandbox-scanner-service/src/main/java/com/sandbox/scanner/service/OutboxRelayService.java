@@ -17,7 +17,7 @@ import java.util.List;
 public class OutboxRelayService {
 
     private final OutboxEventRepository outboxEventRepository;
-    private final KafkaTemplate<String, String> kafkaTemplate;
+    private final KafkaTemplate<String, byte[]> kafkaTemplate;
 
     @Scheduled(fixedDelay = 300)
     @Transactional

@@ -1,0 +1,44 @@
+syntax = "proto3";
+
+package com.sandbox.events.proto;
+
+option java_multiple_files = true;
+option java_package = "com.sandbox.events.proto";
+option java_outer_classname = "DocEventsProto";
+
+enum RiskLevel {
+  RISK_LEVEL_UNSPECIFIED = 0;
+  SAFE = 1;
+  SUSPICIOUS = 2;
+  MALICIOUS = 3;
+}
+
+message ThreatFinding {
+  string rule_code = 1;
+  RiskLevel severity = 2;
+  string description = 3;
+}
+
+message DocumentUploadedEvent {
+  string event_id = 1;
+  string document_id = 2;
+  string original_filename = 3;
+  string content_type = 4;
+  int64 file_size = 5;
+  string sha256_hash = 6;
+  string quarantine_key = 7;
+  int64 occurred_at_epoch_ms = 8;
+}
+
+message DocumentScannedEvent {
+  string event_id = 1;
+  string document_id = 2;
+  string original_filename = 3;
+  string content_type = 4;
+  string sha256_hash = 5;
+  string quarantine_key = 6;
+  bool clean = 7;
+  RiskLevel risk_level = 8;
+  repeated ThreatFinding findings = 9;
+  int64 scanned_at_epoch_ms = 10;
+}

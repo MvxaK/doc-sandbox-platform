@@ -36,9 +36,8 @@ public class OutboxEventEntity {
     @Column(nullable = false, length = 128)
     private String topic;
 
-    @JdbcTypeCode(SqlTypes.JSON)
-    @Column(columnDefinition = "jsonb", nullable = false)
-    private String payload;
+    @Column(name = "payload", nullable = false)
+    private byte[] payload;
 
     @Column(nullable = false)
     private boolean published;

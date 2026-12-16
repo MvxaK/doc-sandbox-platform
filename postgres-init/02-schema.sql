@@ -38,7 +38,7 @@ CREATE TABLE outbox_events (
     aggregate_type VARCHAR(64) NOT NULL,
     aggregate_id UUID NOT NULL,
     topic VARCHAR(128) NOT NULL,
-    payload JSONB NOT NULL,
+    payload BYTEA NOT NULL,
     published BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

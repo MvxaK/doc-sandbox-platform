@@ -1,12 +1,11 @@
 package com.sandbox.gateway.service;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sandbox.events.proto.DocumentUploadedEvent;
 import com.sandbox.gateway.entity.AuditLogEntity;
 import com.sandbox.gateway.entity.DocumentEntity;
 import com.sandbox.gateway.entity.OutboxEventEntity;
 import com.sandbox.gateway.entity.UserEntity;
-import com.sandbox.gateway.event.DocumentUploadedEvent;
+import com.sandbox.gateway.mapper.DocumentEventMapper;
 import com.sandbox.gateway.mapper.DocumentMapper;
 import com.sandbox.gateway.model.BatchUploadResponse;
 import com.sandbox.gateway.model.DocumentResponse;
@@ -21,7 +20,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -53,7 +51,7 @@ public class DocumentService {
     private final AuditLogRepository auditLogRepository;
     private final MinioStorageService minioStorageService;
     private final DocumentMapper documentMapper;
-    private final ObjectMapper objectMapper;
+    private final DocumentEventMapper documentEventMapper;
 
     @Value("${app.kafka.topics.uploaded}")
     private String uploadedTopic;
@@ -187,23 +185,15 @@ public class DocumentService {
 
         documentRepository.save(entity);
 
-        DocumentUploadedEvent event = new DocumentUploadedEvent(
-                UUID.randomUUID(),
-                docId,
-                originalFilename,
-                contentType,
-                bytes.length,
-                sha256,
-                quarantineKey,
-                now
-        );
+        UUID eventId = UUID.randomUUID();
+        DocumentUploadedEvent event = documentEventMapper.toUploadedEvent(entity, eventId, now);
 
         outboxEventRepository.save(OutboxEventEntity.builder()
-                .id(event.eventId())
+                .id(eventId)
                 .aggregateType("DOCUMENT")
                 .aggregateId(docId)
                 .topic(uploadedTopic)
-                .payload(serializeEvent(event))
+                .payload(event.toByteArray())
                 .published(false)
                 .createdAt(now)
                 .build());
@@ -254,14 +244,6 @@ public class DocumentService {
             return HexFormat.of().formatHex(digest.digest(content));
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 algorithm unavailable", e);
-        }
-    }
-
-    private String serializeEvent(DocumentUploadedEvent event) {
-        try {
-            return objectMapper.writeValueAsString(event);
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException("Failed to serialize event", e);
         }
     }
 }

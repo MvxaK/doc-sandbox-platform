@@ -1,12 +1,13 @@
 package com.sandbox.sanitizer.mapper;
 
-import com.sandbox.sanitizer.event.DocumentScannedEvent;
+import com.sandbox.events.proto.DocumentScannedEvent;
 import com.sandbox.sanitizer.model.CdrAuditMetadata;
 import com.sandbox.sanitizer.model.SanitizationResult;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
 
 import java.time.Instant;
+import java.util.UUID;
 
 @Mapper(componentModel = "spring")
 public interface CdrAuditMapper {
@@ -22,4 +23,7 @@ public interface CdrAuditMapper {
     @Mapping(target = "releasedAt", source = "releasedAt")
     CdrAuditMetadata toAuditMetadata(DocumentScannedEvent event, SanitizationResult result, Instant releasedAt);
 
+    default UUID map(String value) {
+        return value != null && !value.isBlank() ? UUID.fromString(value) : null;
+    }
 }

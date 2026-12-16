@@ -27,6 +27,12 @@
             <artifactId>minio</artifactId>
             <version>8.5.17</version>
         </dependency>
+
+        <dependency>
+            <groupId>com.sandbox</groupId>
+            <artifactId>doc-events-contract</artifactId>
+            <version>1.0.0</version>
+        </dependency>
     </dependencies>
 
     <build>
