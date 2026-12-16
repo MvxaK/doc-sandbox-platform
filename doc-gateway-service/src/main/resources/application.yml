@@ -37,7 +37,7 @@ app:
       password: ${POSTGRES_PASSWORD}
       driver-class-name: org.postgresql.Driver
       minimum-idle: 1
-      connection-timeout: 2000
+      connection-timeout: 4000
       keepalive-time: 30000
       max-lifetime: 180000
     read:

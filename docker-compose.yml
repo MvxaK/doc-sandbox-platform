@@ -1,3 +1,15 @@
+x-patroni-env: &patroni-env
+  POSTGRES_DB: ${POSTGRES_DB}
+  POSTGRES_USER: ${POSTGRES_USER}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+  REPLICATOR_USER: ${REPLICATOR_USER}
+  REPLICATOR_PASSWORD: ${REPLICATOR_PASSWORD}
+  PATRONI_SUPERUSER_USERNAME: ${POSTGRES_USER}
+  PATRONI_SUPERUSER_PASSWORD: ${POSTGRES_PASSWORD}
+  PATRONI_REPLICATION_USERNAME: ${REPLICATOR_USER}
+  PATRONI_REPLICATION_PASSWORD: ${REPLICATOR_PASSWORD}
+
+
 services:
   kafka1:
     image: apache/kafka:${KAFKA_VERSION}
@@ -35,83 +47,99 @@ services:
              /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka1:29092 --create --if-not-exists --topic doc.dlq --partitions 1 --replication-factor 1 &&
              echo 'Kafka topics created successfully'"
 
-  pg-leader:
-    image: postgres:${POSTGRES_VERSION}
-    container_name: doc_sandbox_pg_leader
-    ports:
-      - "5432:5432"
-    environment:
-      POSTGRES_DB: ${POSTGRES_DB}
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      REPLICATOR_USER: ${REPLICATOR_USER}
-      REPLICATOR_PASSWORD: ${REPLICATOR_PASSWORD}
+  etcd:
+    image: quay.io/coreos/etcd:v3.5.17
+    container_name: doc_sandbox_etcd
+    restart: unless-stopped
     command: >
-      postgres
-      -c wal_level=replica
-      -c hot_standby=on
-      -c max_wal_senders=10
-      -c max_replication_slots=10
-      -c hot_standby_feedback=on
-      -c wal_keep_size=256MB
-    volumes:
-      - pg_leader_data:/var/lib/postgresql/data
-      - ./postgres-init:/docker-entrypoint-initdb.d
+      etcd
+      --name etcd0
+      --data-dir /etcd-data
+      --listen-client-urls http://0.0.0.0:2379
+      --advertise-client-urls http://etcd:2379
+      --listen-peer-urls http://0.0.0.0:2380
+      --initial-advertise-peer-urls http://etcd:2380
+      --initial-cluster etcd0=http://etcd:2380
+      --initial-cluster-token doc-sandbox-etcd
+      --initial-cluster-state new
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      test: ["CMD", "etcdctl", "endpoint", "health"]
       interval: 5s
-      timeout: 5s
+      timeout: 3s
       retries: 5
 
-  pg-replica-1:
-    image: postgres:${POSTGRES_VERSION}
-    container_name: doc_sandbox_pg_replica_1
-    restart: on-failure
+  pg-1:
+    image: doc-sandbox-patroni:latest
+    build:
+      context: ./patroni
+      args:
+        POSTGRES_VERSION: ${POSTGRES_VERSION}
+    container_name: doc_sandbox_pg_1
+    hostname: pg-1
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+      - "8008:8008"
+    environment:
+      <<: *patroni-env
+      PATRONI_NAME: pg-1
+      PATRONI_RESTAPI_CONNECT_ADDRESS: pg-1:8008
+      PATRONI_POSTGRESQL_CONNECT_ADDRESS: pg-1:5432
+    depends_on:
+      etcd:
+        condition: service_healthy
+    volumes:
+      - pg1_data:/var/lib/postgresql/data
+      - ./postgres-init:/docker-entrypoint-initdb.d:ro
+
+  pg-2:
+    image: doc-sandbox-patroni:latest
+    build:
+      context: ./patroni
+      args:
+        POSTGRES_VERSION: ${POSTGRES_VERSION}
+    container_name: doc_sandbox_pg_2
+    hostname: pg-2
+    restart: unless-stopped
     ports:
       - "5433:5432"
+      - "8009:8008"
     environment:
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      PG_LEADER_HOST: pg-leader
-      REPLICATOR_USER: ${REPLICATOR_USER}
-      REPLICATOR_PASSWORD: ${REPLICATOR_PASSWORD}
+      <<: *patroni-env
+      PATRONI_NAME: pg-2
+      PATRONI_RESTAPI_CONNECT_ADDRESS: pg-2:8008
+      PATRONI_POSTGRESQL_CONNECT_ADDRESS: pg-2:5432
     depends_on:
-      pg-leader:
+      etcd:
         condition: service_healthy
     volumes:
-      - pg_replica_1_data:/var/lib/postgresql/data
-    command: >
-      bash -c "[ -s /var/lib/postgresql/data/PG_VERSION ] ||
-               (rm -rf /var/lib/postgresql/data/* &&
-                PGPASSWORD=$$REPLICATOR_PASSWORD pg_basebackup -h $$PG_LEADER_HOST -p 5432 -D /var/lib/postgresql/data -U $$REPLICATOR_USER -Fp -Xs -c fast -P -R &&
-                chown -R postgres:postgres /var/lib/postgresql/data &&
-                chmod 0700 /var/lib/postgresql/data) &&
-               exec docker-entrypoint.sh postgres"
+      - pg2_data:/var/lib/postgresql/data
+      - ./postgres-init:/docker-entrypoint-initdb.d:ro
 
-  pg-replica-2:
-    image: postgres:${POSTGRES_VERSION}
-    container_name: doc_sandbox_pg_replica_2
-    restart: on-failure
+  pg-3:
+    image: doc-sandbox-patroni:latest
+    build:
+      context: ./patroni
+      args:
+        POSTGRES_VERSION: ${POSTGRES_VERSION}
+    container_name: doc_sandbox_pg_3
+    hostname: pg-3
+    restart: unless-stopped
     ports:
       - "5434:5432"
+      - "8010:8008"
     environment:
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      PG_LEADER_HOST: pg-leader
-      REPLICATOR_USER: ${REPLICATOR_USER}
-      REPLICATOR_PASSWORD: ${REPLICATOR_PASSWORD}
+      <<: *patroni-env
+      PATRONI_NAME: pg-3
+      PATRONI_RESTAPI_CONNECT_ADDRESS: pg-3:8008
+      PATRONI_POSTGRESQL_CONNECT_ADDRESS: pg-3:5432
     depends_on:
-      pg-leader:
+      etcd:
         condition: service_healthy
     volumes:
-      - pg_replica_2_data:/var/lib/postgresql/data
-    command: >
-      bash -c "[ -s /var/lib/postgresql/data/PG_VERSION ] ||
-               (rm -rf /var/lib/postgresql/data/* &&
-                PGPASSWORD=$$REPLICATOR_PASSWORD pg_basebackup -h $$PG_LEADER_HOST -p 5432 -D /var/lib/postgresql/data -U $$REPLICATOR_USER -Fp -Xs -c fast -P -R &&
-                chown -R postgres:postgres /var/lib/postgresql/data &&
-                chmod 0700 /var/lib/postgresql/data) &&
-               exec docker-entrypoint.sh postgres"
+      - pg3_data:/var/lib/postgresql/data
+      - ./postgres-init:/docker-entrypoint-initdb.d:ro
+
   minio:
     image: coollabsio/minio:${MINIO_VERSION}
     container_name: doc_sandbox_minio
@@ -140,15 +168,12 @@ services:
     volumes:
       - ./haproxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
     depends_on:
-      pg-leader:
-        condition: service_healthy
-      pg-replica-1:
-        condition: service_started
-      pg-replica-2:
-        condition: service_started
+      - pg-1
+      - pg-2
+      - pg-3
 
 volumes:
-  pg_leader_data:
-  pg_replica_1_data:
-  pg_replica_2_data:
+  pg1_data:
+  pg2_data:
+  pg3_data:
   minio_data:
