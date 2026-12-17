@@ -49,7 +49,6 @@ import java.util.concurrent.atomic.AtomicReference;
 public class DocumentService {
 
     private static final List<DocumentStatus> CACHEABLE_STATUSES = List.of(DocumentStatus.RELEASED, DocumentStatus.BLOCKED);
-    private static final int MAX_IDEMPOTENCY_KEY_LENGTH = 128;
 
     private final DocumentRepository documentRepository;
     private final UserRepository userRepository;
@@ -80,8 +79,7 @@ public class DocumentService {
             return transactionTemplate.execute(status -> {
                 UserEntity user = resolveAndAuthorizeUser(userId, bypassCache);
                 if (idempotencyKey != null) {
-                    Optional<DocumentEntity> existingOpt =
-                            documentRepository.findByUploadedByIdAndIdempotencyKey(userId, idempotencyKey);
+                    Optional<DocumentEntity> existingOpt = documentRepository.findByUploadedByIdAndIdempotencyKey(userId, idempotencyKey);
                     if (existingOpt.isPresent()) {
                         return resolveIdempotentReplay(existingOpt.get(), sha256, idempotencyKey);
                     }
@@ -147,8 +145,7 @@ public class DocumentService {
         }
 
         int queuedCount = items.size() - deduplicatedCount;
-        log.info("Processed batch of {} files for user {} (deduplicated={}, queued={})",
-                items.size(), user.getUsername(), deduplicatedCount, queuedCount);
+        log.info("Processed batch of {} files for user {} (deduplicated={}, queued={})", items.size(), user.getUsername(), deduplicatedCount, queuedCount);
 
         return documentMapper.toBatchUploadResponse(items, deduplicatedCount, queuedCount);
     }
@@ -283,6 +280,7 @@ public class DocumentService {
         if (entity.getStatus() != DocumentStatus.RELEASED || entity.getCleanKey() == null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Document is not released yet: " + entity.getStatus());
         }
+
         return entity;
     }
 

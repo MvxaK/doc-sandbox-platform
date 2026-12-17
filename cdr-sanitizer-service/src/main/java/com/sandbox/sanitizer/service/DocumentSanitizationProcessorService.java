@@ -156,8 +156,7 @@ public class DocumentSanitizationProcessorService {
             }
         });
 
-        log.info("Sanitized and released document {} via strategy {} on partition {}",
-                document.getId(), result.strategy(), record.partition());
+        log.info("Sanitized and released document {} via strategy {} on partition {}", document.getId(), result.strategy(), record.partition());
     }
 
     private DocumentScannedEvent deserializeEvent(byte[] rawBytes) {

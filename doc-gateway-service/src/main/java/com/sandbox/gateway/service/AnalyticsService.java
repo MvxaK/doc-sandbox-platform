@@ -37,9 +37,8 @@ public class AnalyticsService {
     @Transactional(readOnly = true)
     public List<AuditLogResponse> getDocumentAuditTrail(UUID userId, UUID documentId, Instant from, Instant to) {
         authorizeAdmin(userId);
-        List<AuditLogEntity> logs = (from != null && to != null)
-                ? auditLogRepository.findByDocumentIdAndCreatedAtBetweenOrderByCreatedAtAsc(documentId, from, to)
-                : auditLogRepository.findByDocumentIdOrderByCreatedAtAsc(documentId);
+        List<AuditLogEntity> logs = (from != null && to != null) ? auditLogRepository.findByDocumentIdAndCreatedAtBetweenOrderByCreatedAtAsc(documentId, from, to) : auditLogRepository.findByDocumentIdOrderByCreatedAtAsc(documentId);
+
         return logs.stream().map(auditLogMapper::toResponse).toList();
     }
 

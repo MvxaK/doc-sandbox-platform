@@ -9,11 +9,7 @@ import org.springframework.context.annotation.Configuration;
 public class MinioConfig {
 
     @Bean
-    public MinioClient minioClient(
-            @Value("${app.minio.endpoint}") String endpoint,
-            @Value("${app.minio.access-key}") String accessKey,
-            @Value("${app.minio.secret-key}") String secretKey) {
-
+    public MinioClient minioClient(@Value("${app.minio.endpoint}") String endpoint, @Value("${app.minio.access-key}") String accessKey, @Value("${app.minio.secret-key}") String secretKey) {
         return MinioClient.builder()
                 .endpoint(endpoint)
                 .credentials(accessKey, secretKey)

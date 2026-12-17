@@ -26,11 +26,10 @@ public class MinioCdrStorageService {
     private String cleanBucket;
 
     public byte[] readQuarantineFile(String objectKey) {
-        try (InputStream stream = minioClient.getObject(
-                GetObjectArgs.builder()
-                        .bucket(quarantineBucket)
-                        .object(objectKey)
-                        .build()
+        try (InputStream stream = minioClient.getObject(GetObjectArgs.builder()
+                .bucket(quarantineBucket)
+                .object(objectKey)
+                .build()
         )) {
             return stream.readAllBytes();
         } catch (Exception e) {

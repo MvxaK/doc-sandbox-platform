@@ -29,9 +29,7 @@ public class UserService {
 
     @Transactional
     public UserResponse createUser(UserCreateRequest request) {
-        if (request.username() == null || request.username().isBlank()
-                || request.email() == null || request.email().isBlank()
-                || request.password() == null || request.password().isBlank()) {
+        if (request.username() == null || request.username().isBlank() || request.email() == null || request.email().isBlank() || request.password() == null || request.password().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Username, email and password are required");
         }
         if (userRepository.existsByUsernameOrEmail(request.username(), request.email())) {
@@ -44,6 +42,7 @@ public class UserService {
 
         UserEntity entity = userMapper.toEntity(normalized, UUID.randomUUID(), passwordHash, Instant.now());
         userRepository.save(entity);
+
         return userMapper.toResponse(entity);
     }
 

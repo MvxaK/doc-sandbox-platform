@@ -14,11 +14,7 @@ import java.util.List;
 public class MinioConfig {
 
     @Bean
-    public MinioClient minioClient(
-            @Value("${app.minio.endpoint}") String endpoint,
-            @Value("${app.minio.access-key}") String accessKey,
-            @Value("${app.minio.secret-key}") String secretKey) {
-
+    public MinioClient minioClient(@Value("${app.minio.endpoint}") String endpoint, @Value("${app.minio.access-key}") String accessKey, @Value("${app.minio.secret-key}") String secretKey) {
         return MinioClient.builder()
                 .endpoint(endpoint)
                 .credentials(accessKey, secretKey)
@@ -26,11 +22,7 @@ public class MinioConfig {
     }
 
     @Bean
-    public ApplicationRunner minioBucketInitializer(
-            MinioClient minioClient,
-            @Value("${app.minio.quarantine-bucket}") String quarantineBucket,
-            @Value("${app.minio.clean-bucket}") String cleanBucket) {
-
+    public ApplicationRunner minioBucketInitializer(MinioClient minioClient, @Value("${app.minio.quarantine-bucket}") String quarantineBucket, @Value("${app.minio.clean-bucket}") String cleanBucket) {
         return args -> {
             for (String bucket : List.of(quarantineBucket, cleanBucket)) {
                 boolean exists = minioClient.bucketExists(

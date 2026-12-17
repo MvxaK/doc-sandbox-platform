@@ -22,12 +22,9 @@ import java.util.zip.ZipOutputStream;
 @Service
 public class CdrSanitizerEngine {
 
-    private static final Pattern SCRIPT_TAG_PATTERN =
-            Pattern.compile("(?is)<script[^>]*>.*?</script>");
-    private static final Pattern INLINE_EVENT_PATTERN =
-            Pattern.compile("(?i)\\s+on[a-z]+\\s*=\\s*(\"[^\"]*\"|'[^']*'|[^\\s>]+)");
-    private static final Pattern JS_URI_PATTERN =
-            Pattern.compile("(?i)javascript\\s*:");
+    private static final Pattern SCRIPT_TAG_PATTERN = Pattern.compile("(?is)<script[^>]*>.*?</script>");
+    private static final Pattern INLINE_EVENT_PATTERN = Pattern.compile("(?i)\\s+on[a-z]+\\s*=\\s*(\"[^\"]*\"|'[^']*'|[^\\s>]+)");
+    private static final Pattern JS_URI_PATTERN = Pattern.compile("(?i)javascript\\s*:");
 
     public SanitizationResult sanitize(String filename, String contentType, byte[] rawBytes) {
         String lowerName = filename.toLowerCase(Locale.ROOT);
