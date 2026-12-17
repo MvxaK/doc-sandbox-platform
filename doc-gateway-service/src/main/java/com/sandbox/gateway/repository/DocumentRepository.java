@@ -33,4 +33,7 @@ public interface DocumentRepository extends JpaRepository<DocumentEntity, UUID> 
 
     List<DocumentEntity> findByQuarantineKeyIsNotNullAndCreatedAtBefore(Instant threshold);
 
+    @EntityGraph(attributePaths = "uploadedBy")
+    Optional<DocumentEntity> findByUploadedByIdAndIdempotencyKey(UUID uploadedById, UUID idempotencyKey);
+
 }

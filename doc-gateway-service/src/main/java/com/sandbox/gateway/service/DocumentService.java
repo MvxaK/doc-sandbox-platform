@@ -19,11 +19,13 @@ import com.sandbox.gateway.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -39,6 +41,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 @Slf4j
 @Service
@@ -46,6 +49,7 @@ import java.util.UUID;
 public class DocumentService {
 
     private static final List<DocumentStatus> CACHEABLE_STATUSES = List.of(DocumentStatus.RELEASED, DocumentStatus.BLOCKED);
+    private static final int MAX_IDEMPOTENCY_KEY_LENGTH = 128;
 
     private final DocumentRepository documentRepository;
     private final UserRepository userRepository;
@@ -54,6 +58,7 @@ public class DocumentService {
     private final MinioStorageService minioStorageService;
     private final DocumentMapper documentMapper;
     private final DocumentEventMapper documentEventMapper;
+    private final TransactionTemplate transactionTemplate;
 
     @Value("${app.kafka.topics.uploaded}")
     private String uploadedTopic;
@@ -61,13 +66,51 @@ public class DocumentService {
     @Value("${app.upload.max-batch-size:25}")
     private int maxBatchSize;
 
-    @Transactional
-    public DocumentUploadResponse uploadDocument(MultipartFile file, UUID userId, boolean bypassCache) {
+    public DocumentUploadResponse uploadDocument(MultipartFile file, UUID userId, boolean bypassCache, UUID idempotencyKey) {
         if (file == null || file.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Uploaded file must not be empty");
         }
-        UserEntity user = resolveAndAuthorizeUser(userId, bypassCache);
-        return processSingleFile(file, user, bypassCache);
+        byte[] bytes = extractBytes(file);
+        String sha256 = calculateSha256(bytes);
+        String originalFilename = file.getOriginalFilename() != null ? file.getOriginalFilename() : "unnamed.bin";
+        String contentType = file.getContentType() != null ? file.getContentType() : "application/octet-stream";
+        AtomicReference<String> uploadedQuarantineKey = new AtomicReference<>();
+
+        try {
+            return transactionTemplate.execute(status -> {
+                UserEntity user = resolveAndAuthorizeUser(userId, bypassCache);
+                if (idempotencyKey != null) {
+                    Optional<DocumentEntity> existingOpt =
+                            documentRepository.findByUploadedByIdAndIdempotencyKey(userId, idempotencyKey);
+                    if (existingOpt.isPresent()) {
+                        return resolveIdempotentReplay(existingOpt.get(), sha256, idempotencyKey);
+                    }
+                }
+                return persistSingleFile(bytes, sha256, originalFilename, contentType, user, bypassCache, idempotencyKey, uploadedQuarantineKey);
+            });
+        } catch (DataIntegrityViolationException e) {
+            if (idempotencyKey == null) {
+                throw e;
+            }
+            if (uploadedQuarantineKey.get() != null) {
+                minioStorageService.removeQuarantineFile(uploadedQuarantineKey.get());
+            }
+            return transactionTemplate.execute(status -> {
+                DocumentEntity existing = documentRepository.findByUploadedByIdAndIdempotencyKey(userId, idempotencyKey)
+                        .orElseThrow(() -> e);
+                return resolveIdempotentReplay(existing, sha256, idempotencyKey);
+            });
+        }
+    }
+
+    private DocumentUploadResponse resolveIdempotentReplay(DocumentEntity existing, String sha256, UUID idempotencyKey) {
+        if (!existing.getSha256Hash().equals(sha256)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Idempotency-Key was already used with a different file");
+        }
+        boolean deduplicated = existing.getScanReport() != null && Boolean.TRUE.equals(existing.getScanReport().get("deduplicated"));
+        log.info("Idempotent replay for user={} key={} -> returning existing document {}", existing.getUploadedBy().getId(), idempotencyKey, existing.getId());
+
+        return documentMapper.toUploadResponse(existing, deduplicated);
     }
 
     @Transactional
@@ -89,7 +132,14 @@ public class DocumentService {
         int deduplicatedCount = 0;
 
         for (MultipartFile file : files) {
-            DocumentUploadResponse response = processSingleFile(file, user, bypassCache);
+            byte[] bytes = extractBytes(file);
+            String sha256 = calculateSha256(bytes);
+            String originalFilename = file.getOriginalFilename() != null ? file.getOriginalFilename() : "unnamed.bin";
+            String contentType = file.getContentType() != null ? file.getContentType() : "application/octet-stream";
+
+            DocumentUploadResponse response = persistSingleFile(
+                    bytes, sha256, originalFilename, contentType, user, bypassCache, null, null
+            );
             if (response.deduplicated()) {
                 deduplicatedCount++;
             }
@@ -97,7 +147,8 @@ public class DocumentService {
         }
 
         int queuedCount = items.size() - deduplicatedCount;
-        log.info("Processed batch of {} files for user {} (deduplicated={}, queued={})", items.size(), user.getUsername(), deduplicatedCount, queuedCount);
+        log.info("Processed batch of {} files for user {} (deduplicated={}, queued={})",
+                items.size(), user.getUsername(), deduplicatedCount, queuedCount);
 
         return documentMapper.toBatchUploadResponse(items, deduplicatedCount, queuedCount);
     }
@@ -113,12 +164,17 @@ public class DocumentService {
         return user;
     }
 
-    private DocumentUploadResponse processSingleFile(MultipartFile file, UserEntity user, boolean bypassCache) {
-        byte[] bytes = extractBytes(file);
-        String sha256 = calculateSha256(bytes);
+    private DocumentUploadResponse persistSingleFile(
+            byte[] bytes,
+            String sha256,
+            String originalFilename,
+            String contentType,
+            UserEntity user,
+            boolean bypassCache,
+            UUID idempotencyKey,
+            AtomicReference<String> uploadedQuarantineKey
+    ) {
         UUID docId = UUID.randomUUID();
-        String originalFilename = file.getOriginalFilename() != null ? file.getOriginalFilename() : "unnamed.bin";
-        String contentType = file.getContentType() != null ? file.getContentType() : "application/octet-stream";
         Instant now = Instant.now();
 
         if (!bypassCache) {
@@ -140,12 +196,13 @@ public class DocumentService {
                         .status(cached.getStatus())
                         .quarantineKey(null)
                         .cleanKey(cached.getCleanKey())
+                        .idempotencyKey(idempotencyKey)
                         .scanReport(cachedReport)
                         .createdAt(now)
                         .updatedAt(now)
                         .build();
 
-                documentRepository.save(deduplicatedEntity);
+                documentRepository.saveAndFlush(deduplicatedEntity);
 
                 auditLogRepository.save(AuditLogEntity.builder()
                         .id(UUID.randomUUID())
@@ -167,6 +224,9 @@ public class DocumentService {
 
         String quarantineKey = docId + "/" + originalFilename;
         minioStorageService.putQuarantineFile(quarantineKey, bytes, contentType);
+        if (uploadedQuarantineKey != null) {
+            uploadedQuarantineKey.set(quarantineKey);
+        }
 
         DocumentEntity entity = DocumentEntity.builder()
                 .id(docId)
@@ -177,12 +237,13 @@ public class DocumentService {
                 .sha256Hash(sha256)
                 .status(DocumentStatus.QUARANTINED)
                 .quarantineKey(quarantineKey)
+                .idempotencyKey(idempotencyKey)
                 .scanReport(Map.of("stage", "QUARANTINED", "deduplicated", false))
                 .createdAt(now)
                 .updatedAt(now)
                 .build();
 
-        documentRepository.save(entity);
+        documentRepository.saveAndFlush(entity);
 
         UUID eventId = UUID.randomUUID();
         DocumentUploadedEvent event = documentEventMapper.toUploadedEvent(entity, eventId, now);

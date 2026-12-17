@@ -50,16 +50,20 @@ def encode_multipart(field_name: str, files: list[tuple[str, str, bytes]]) -> tu
     return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
 
 
-def post_multipart(url: str, body: bytes, content_type: str, user_id: str) -> tuple[int, dict, float]:
-    req = urllib.request.Request(
-        url,
-        data=body,
-        method="POST",
-        headers={
-            "Content-Type": content_type,
-            "X-User-Id": user_id,
-        },
-    )
+def post_multipart(
+        url: str,
+        body: bytes,
+        content_type: str,
+        user_id: str,
+        idempotency_key: str | None = None,
+) -> tuple[int, dict, float]:
+    headers = {
+        "Content-Type": content_type,
+        "X-User-Id": user_id,
+    }
+    if idempotency_key:
+        headers["Idempotency-Key"] = idempotency_key
+    req = urllib.request.Request(url, data=body, method="POST", headers=headers)
     start = time.perf_counter()
     with urllib.request.urlopen(req, timeout=30) as resp:
         raw = resp.read().decode("utf-8")
@@ -89,7 +93,9 @@ def run_load_test(base_url: str, single_count: int, batch_count: int, batch_size
         for i in range(single_count):
             sample = build_sample_file(i, shared_template)
             body, ctype = encode_multipart("file", [sample])
-            futures.append(pool.submit(post_multipart, f"{base_url}/api/v1/documents", body, ctype, JOHN_ID))
+            futures.append(
+                pool.submit(post_multipart, f"{base_url}/api/v1/documents", body, ctype, JOHN_ID, str(uuid.uuid4()))
+            )
 
         for b in range(batch_count):
             batch_files = [
@@ -97,7 +103,9 @@ def run_load_test(base_url: str, single_count: int, batch_count: int, batch_size
                 for j in range(batch_size)
             ]
             body, ctype = encode_multipart("files", batch_files)
-            futures.append(pool.submit(post_multipart, f"{base_url}/api/v1/documents/batch", body, ctype, JOHN_ID))
+            futures.append(
+                pool.submit(post_multipart, f"{base_url}/api/v1/documents/batch", body, ctype, JOHN_ID, None)
+            )
 
         for future in as_completed(futures):
             try:
@@ -117,7 +125,10 @@ def run_load_test(base_url: str, single_count: int, batch_count: int, batch_size
 
     upload_duration_s = time.perf_counter() - t0
     total_docs = len(doc_ids)
-    print(f"\nUploaded {total_docs} documents in {upload_duration_s:.2f}s ({total_docs / max(upload_duration_s, 0.001):.1f} docs/sec)")
+    print(
+        f"\nUploaded {total_docs} documents in {upload_duration_s:.2f}s "
+        f"({total_docs / max(upload_duration_s, 0.001):.1f} docs/sec)"
+    )
     print(f"HTTP requests={len(latencies_ms)}, errors={errors}, fast-path SHA-256 cache hits={dedup_hits}")
     if latencies_ms:
         sorted_lat = sorted(latencies_ms)
@@ -152,6 +163,8 @@ def run_load_test(base_url: str, single_count: int, batch_count: int, batch_size
         status_counts["PENDING"] = pending
 
     print("Final document verdicts:", dict(status_counts))
+    if pending == 0 and errors == 0:
+        print("SUCCESS: all documents reached final status (RELEASED / BLOCKED)")
 
 
 if __name__ == "__main__":

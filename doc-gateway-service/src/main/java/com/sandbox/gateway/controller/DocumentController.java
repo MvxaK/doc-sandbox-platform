@@ -40,12 +40,13 @@ public class DocumentController {
     private final DocumentService documentService;
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @Operation(summary = "Upload a document with SHA-256 fast-path deduplication")
+    @Operation(summary = "Upload a document with per-user idempotency key and SHA-256 fast-path deduplication")
     public ResponseEntity<DocumentUploadResponse> upload(
             @RequestPart("file") MultipartFile file,
             @Parameter(description = "User UUID") @RequestHeader(value = "X-User-Id", defaultValue = DEFAULT_USER_ID) UUID userId,
-            @Parameter(description = "Force full sandbox rescan bypassing SHA-256 cache (ADMIN role only)") @RequestParam(value = "bypassCache", defaultValue = "false") boolean bypassCache) {
-        DocumentUploadResponse response = documentService.uploadDocument(file, userId, bypassCache);
+            @Parameter(description = "Force full sandbox rescan bypassing SHA-256 cache (ADMIN role only)") @RequestParam(value = "bypassCache", defaultValue = "false") boolean bypassCache,
+            @Parameter(description = "Optional client UUID to make retries idempotent per user") @RequestHeader(value = "Idempotency-Key", required = false) UUID idempotencyKey) {
+        DocumentUploadResponse response = documentService.uploadDocument(file, userId, bypassCache, idempotencyKey);
         HttpStatus status = response.deduplicated() ? HttpStatus.OK : HttpStatus.ACCEPTED;
 
         return ResponseEntity.status(status).body(response);

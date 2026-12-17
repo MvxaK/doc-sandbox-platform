@@ -15,6 +15,8 @@ VALUES
 CREATE TABLE documents (
     id UUID PRIMARY KEY,
     uploaded_by UUID NOT NULL REFERENCES users(id),
+    idempotency_key UUID,
+    CONSTRAINT uq_documents_user_idempotency UNIQUE (uploaded_by, idempotency_key),
     original_filename VARCHAR(255) NOT NULL,
     content_type VARCHAR(120) NOT NULL,
     file_size BIGINT NOT NULL,

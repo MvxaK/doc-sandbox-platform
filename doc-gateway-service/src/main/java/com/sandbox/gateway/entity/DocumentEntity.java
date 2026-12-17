@@ -1,16 +1,7 @@
 package com.sandbox.gateway.entity;
 
 import com.sandbox.gateway.model.DocumentStatus;
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.EnumType;
-import jakarta.persistence.Enumerated;
-import jakarta.persistence.FetchType;
-import jakarta.persistence.Id;
-import jakarta.persistence.JoinColumn;
-import jakarta.persistence.ManyToOne;
-import jakarta.persistence.Table;
-import jakarta.persistence.Version;
+import jakarta.persistence.*;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -25,7 +16,9 @@ import java.util.Map;
 import java.util.UUID;
 
 @Entity
-@Table(name = "documents")
+@Table(name = "documents",
+        uniqueConstraints = @UniqueConstraint(name = "uq_documents_user_idempotency", columnNames = {"uploaded_by", "idempotency_key"})
+)
 @Getter
 @Setter
 @Builder
@@ -39,6 +32,9 @@ public class DocumentEntity {
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "uploaded_by", nullable = false)
     private UserEntity uploadedBy;
+
+    @Column(name = "idempotency_key")
+    private UUID idempotencyKey;
 
     @Column(name = "original_filename", nullable = false)
     private String originalFilename;
