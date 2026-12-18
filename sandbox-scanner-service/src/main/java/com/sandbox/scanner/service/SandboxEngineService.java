@@ -3,7 +3,6 @@ package com.sandbox.scanner.service;
 import com.sandbox.scanner.model.RiskLevel;
 import com.sandbox.scanner.model.ScanResult;
 import com.sandbox.scanner.model.ThreatFinding;
-import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -12,12 +11,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -25,11 +18,7 @@ import java.util.zip.ZipInputStream;
 public class SandboxEngineService {
 
     private static final String EICAR_SIGNATURE = "X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR";
-
-    private final ExecutorService sandboxExecutor = Executors.newFixedThreadPool(4);
-
-    @Value("${app.sandbox.timeout-ms}")
-    private long timeoutMs;
+    private static final int TEXT_SCAN_LIMIT_BYTES = 262_144;
 
     @Value("${app.sandbox.max-uncompressed-bytes}")
     private long maxUncompressedBytes;
@@ -37,31 +26,10 @@ public class SandboxEngineService {
     @Value("${app.sandbox.max-compression-ratio}")
     private double maxCompressionRatio;
 
+    private static final int MAX_ARCHIVE_ENTRIES = 1000;
+
     public ScanResult analyze(String filename, String declaredContentType, byte[] content) {
         long startNs = System.nanoTime();
-        Future<ScanResult> task = sandboxExecutor.submit(() -> runIsolatedAnalysis(filename, declaredContentType, content, startNs));
-        try {
-            return task.get(timeoutMs, TimeUnit.MILLISECONDS);
-        } catch (TimeoutException e) {
-            task.cancel(true);
-            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs);
-            return new ScanResult(
-                    RiskLevel.MALICIOUS,
-                    false,
-                    declaredContentType,
-                    List.of(new ThreatFinding("SANDBOX_TIMEOUT", RiskLevel.MALICIOUS, "Execution exceeded sandbox time limit")),
-                    elapsedMs,
-                    "Blocked due to sandbox timeout"
-            );
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("Sandbox execution interrupted", e);
-        } catch (ExecutionException e) {
-            throw new IllegalStateException("Sandbox execution failed", e.getCause());
-        }
-    }
-
-    private ScanResult runIsolatedAnalysis(String filename, String declaredContentType, byte[] content, long startNs) {
         List<ThreatFinding> findings = new ArrayList<>();
         String detectedMime = detectMagicMime(content);
         String lowerName = filename.toLowerCase(Locale.ROOT);
@@ -71,7 +39,6 @@ public class SandboxEngineService {
         if ("application/zip".equals(detectedMime)) {
             inspectArchiveStructure(content, findings);
         }
-
         if ("application/pdf".equals(detectedMime) || lowerName.endsWith(".pdf")) {
             inspectPdfActiveContent(content, findings);
         }
@@ -80,7 +47,7 @@ public class SandboxEngineService {
 
         RiskLevel overallRisk = resolveOverallRisk(findings);
         boolean clean = overallRisk != RiskLevel.MALICIOUS;
-        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs);
+        long elapsedMs = TimeUnitSafe.toMillis(System.nanoTime() - startNs);
         String summary = findings.isEmpty() ? "No active threats or structural anomalies detected" : "Detected " + findings.size() + " finding(s) in isolated sandbox";
 
         return new ScanResult(overallRisk, clean, detectedMime, findings, elapsedMs, summary);
@@ -105,7 +72,6 @@ public class SandboxEngineService {
         if (data.length >= 3 && (data[0] & 0xFF) == 0xFF && (data[1] & 0xFF) == 0xD8 && (data[2] & 0xFF) == 0xFF) {
             return "image/jpeg";
         }
-
         return "text/plain";
     }
 
@@ -136,28 +102,52 @@ public class SandboxEngineService {
 
     private void inspectArchiveStructure(byte[] content, List<ThreatFinding> findings) {
         long totalUncompressed = 0L;
+        int entryCount = 0;
         byte[] buffer = new byte[4096];
         try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(content))) {
             ZipEntry entry;
             while ((entry = zis.getNextEntry()) != null) {
-                if (Thread.currentThread().isInterrupted()) {
+                if (++entryCount > MAX_ARCHIVE_ENTRIES) {
+                    findings.add(new ThreatFinding(
+                            "ZIP_BOMB_ENTRY_LIMIT",
+                            RiskLevel.MALICIOUS,
+                            "Archive exceeds maximum allowed entry count (" + MAX_ARCHIVE_ENTRIES + ")"
+                    ));
                     return;
                 }
-                String entryName = entry.getName().toLowerCase(Locale.ROOT);
+
+                String rawName = entry.getName();
+                String entryName = rawName.toLowerCase(Locale.ROOT);
+
+                if (rawName.contains("..") || rawName.startsWith("/") || rawName.contains("\\") || rawName.contains(":")) {
+                    findings.add(new ThreatFinding(
+                            "ZIP_SLIP_PATH_TRAVERSAL",
+                            RiskLevel.MALICIOUS,
+                            "Path traversal sequence detected in archive entry: " + rawName
+                    ));
+                }
+                if (entryName.endsWith(".zip") || entryName.endsWith(".tar") || entryName.endsWith(".gz")) {
+                    findings.add(new ThreatFinding(
+                            "NESTED_ARCHIVE_DETECTED",
+                            RiskLevel.SUSPICIOUS,
+                            "Nested archive inside container: " + rawName
+                    ));
+                }
                 if (entryName.endsWith("vbaproject.bin")) {
                     findings.add(new ThreatFinding(
                             "OFFICE_VBA_MACRO",
                             RiskLevel.MALICIOUS,
-                            "Embedded VBA macro binary detected: " + entry.getName()
+                            "Embedded VBA macro binary detected: " + rawName
                     ));
                 }
                 if (entryName.endsWith(".exe") || entryName.endsWith(".bat") || entryName.endsWith(".ps1") || entryName.endsWith(".vbs")) {
                     findings.add(new ThreatFinding(
                             "EMBEDDED_SCRIPT_IN_ARCHIVE",
                             RiskLevel.MALICIOUS,
-                            "Executable or script entry inside archive: " + entry.getName()
+                            "Executable or script entry inside archive: " + rawName
                     ));
                 }
+
                 int read;
                 while ((read = zis.read(buffer)) != -1) {
                     totalUncompressed += read;
@@ -188,7 +178,8 @@ public class SandboxEngineService {
     }
 
     private void inspectPdfActiveContent(byte[] content, List<ThreatFinding> findings) {
-        String rawText = new String(content, StandardCharsets.ISO_8859_1);
+        int len = Math.min(content.length, TEXT_SCAN_LIMIT_BYTES);
+        String rawText = new String(content, 0, len, StandardCharsets.ISO_8859_1);
         if (rawText.contains("/JavaScript") || rawText.contains("/JS ")) {
             findings.add(new ThreatFinding(
                     "PDF_EMBEDDED_JAVASCRIPT",
@@ -213,10 +204,10 @@ public class SandboxEngineService {
     }
 
     private void inspectPayloadSignatures(byte[] content, List<ThreatFinding> findings) {
-        String utf8Text = new String(content, StandardCharsets.UTF_8);
-        String lowerText = utf8Text.toLowerCase(Locale.ROOT);
+        int len = Math.min(content.length, TEXT_SCAN_LIMIT_BYTES);
+        String lowerText = new String(content, 0, len, StandardCharsets.UTF_8).toLowerCase(Locale.ROOT);
 
-        if (utf8Text.contains(EICAR_SIGNATURE)) {
+        if (lowerText.contains(EICAR_SIGNATURE.toLowerCase(Locale.ROOT))) {
             findings.add(new ThreatFinding(
                     "EICAR_TEST_SIGNATURE",
                     RiskLevel.MALICIOUS,
@@ -240,17 +231,21 @@ public class SandboxEngineService {
     }
 
     private RiskLevel resolveOverallRisk(List<ThreatFinding> findings) {
-        if (findings.stream().anyMatch(f -> f.severity() == RiskLevel.MALICIOUS)) {
-            return RiskLevel.MALICIOUS;
+        boolean suspicious = false;
+        for (ThreatFinding f : findings) {
+            if (f.severity() == RiskLevel.MALICIOUS) {
+                return RiskLevel.MALICIOUS;
+            }
+            if (f.severity() == RiskLevel.SUSPICIOUS) {
+                suspicious = true;
+            }
         }
-        if (!findings.isEmpty()) {
-            return RiskLevel.SUSPICIOUS;
-        }
-        return RiskLevel.SAFE;
+        return suspicious ? RiskLevel.SUSPICIOUS : RiskLevel.SAFE;
     }
 
-    @PreDestroy
-    public void shutdown() {
-        sandboxExecutor.shutdownNow();
+    private static final class TimeUnitSafe {
+        static long toMillis(long nanos) {
+            return nanos / 1_000_000L;
+        }
     }
 }

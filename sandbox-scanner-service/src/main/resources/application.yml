@@ -55,7 +55,6 @@ app:
     access-key: ${MINIO_ROOT_USER}
     secret-key: ${MINIO_ROOT_PASSWORD}
     quarantine-bucket: ${MINIO_BUCKET_QUARANTINE}
-    clean-bucket: ${MINIO_BUCKET_CLEAN}
   kafka:
     consumer-group: sandbox-scanner-group
     topics:
@@ -63,7 +62,6 @@ app:
       scanned: doc.scanned
       dlq: doc.dlq
   sandbox:
-    timeout-ms: 3000
     max-uncompressed-bytes: 52428800
     max-compression-ratio: 100.0
 

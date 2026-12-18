@@ -61,7 +61,8 @@ app:
     topics:
       scanned: doc.scanned
       dlq: doc.dlq
-
+  cdr:
+    max-archive-bytes: 1048576
 
 logging:
   level:
