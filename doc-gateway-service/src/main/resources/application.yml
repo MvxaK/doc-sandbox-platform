@@ -26,6 +26,8 @@ spring:
       value-serializer: org.apache.kafka.common.serialization.ByteArraySerializer
       acks: all
       retries: 3
+      properties:
+        enable.idempotence: true
 
 app:
   upload:

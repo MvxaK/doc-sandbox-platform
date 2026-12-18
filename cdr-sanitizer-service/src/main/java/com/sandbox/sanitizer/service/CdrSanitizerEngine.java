@@ -9,7 +9,10 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
@@ -31,11 +34,10 @@ public class CdrSanitizerEngine {
             "(?i)\\s+on[a-z]+\\s*=\\s*(\"[^\"]*\"|'[^']*'|[^\\s>]+)"
     );
     private static final Pattern JS_URI_PATTERN = Pattern.compile("(?i)javascript\\s*:");
+    private static final int MAX_ARCHIVE_ENTRIES = 1000;
 
     @Value("${app.cdr.max-archive-bytes}")
     private long maxArchiveBytes;
-
-    private static final int MAX_ARCHIVE_ENTRIES = 1000;
 
     public SanitizationResult sanitize(String filename, String contentType, byte[] rawBytes) {
         String lowerName = filename.toLowerCase(Locale.ROOT);
@@ -61,9 +63,11 @@ public class CdrSanitizerEngine {
             actions.add("VERIFIED_CLEAN_STRUCTURE_COPIED");
         }
 
+        String sanitizedSha256 = outputBytes.length > 0 ? calculateSha256(outputBytes) : "";
+
         return new SanitizationResult(
                 outputBytes,
-                "",
+                sanitizedSha256,
                 strategy,
                 actions,
                 rawBytes.length,
@@ -180,5 +184,14 @@ public class CdrSanitizerEngine {
         }
 
         return sanitized.getBytes(StandardCharsets.UTF_8);
+    }
+
+    private String calculateSha256(byte[] content) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(digest.digest(content));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 algorithm unavailable", e);
+        }
     }
 }
